@@ -220,10 +220,11 @@ async def _main():
 
                     state[ch] = msg.id
                     print(f"ارسال شد از {ch} -> id={msg.id}")
-                    await asyncio.sleep(2)
+                    await asyncio.sleep(1)
 
                 except Exception as inner_e:
                     print(f"خطا در ارسال {ch} id={msg.id}: {inner_e}")
+                    state[ch] = msg.id
 
             save_state(state)
 
@@ -248,9 +249,9 @@ async def _main():
 
 async def main():
     try:
-        await asyncio.wait_for(_main(), timeout=120)
+        await asyncio.wait_for(_main(), timeout=300)
     except asyncio.TimeoutError:
-        print("کل اسکریپت بیش از ۲ دقیقه طول کشید")
+        print("کل اسکریپت بیش از ۵ دقیقه طول کشید")
 
 
 asyncio.run(main())
