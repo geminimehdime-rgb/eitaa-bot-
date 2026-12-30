@@ -22,10 +22,12 @@ jobs:
 
       - name: Run script
         run: python test.py
+        timeout-minutes: 3
         env:
           EITAA_SESSION: ${{ secrets.EITAA_SESSION }}
-          http_proxy: http://46.209.15.187:8080
-          https_proxy: http://46.209.15.187:8080
+          HTTP_PROXY: http://46.209.15.187:8080
+          HTTPS_PROXY: http://46.209.15.187:8080
+          NO_PROXY: localhost,127.0.0.1,github.com,api.github.com
 
       - name: Commit state
         run: |
