@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import re
-import subprocess
 from pyeitaa import EitaaClient, StringSession
 
 SESSION = "1eyJ0IjogImI5MjMuN2NiMTBjOGVmOC4xYjU2ZGM1XzU0MTY1MDYyIiwgImkiOiAiNjE2NDYzbXk5dzRraDMxX193ZWIifQ=="
@@ -15,12 +14,10 @@ SOURCE_CHANNELS = [
     "@inter_pashmam",
     "@akhbarapkh",
 ]
-TARGET_CHANNEL = "@mnmnkgj"
+TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET |#Bot"
 STATE_FILE = "state.json"
 TEMP_DIR = "temp_media"
-
-PCAS_PATH = r"C:\Users\Tarahan\AppData\Local\Python\pythoncore-3.15-64\Scripts\pcas.exe"
 
 LINK_PATTERN = re.compile(r"https?://\S+|www\.\S+")
 
@@ -120,31 +117,6 @@ def summarize_text(text, max_sentences=2, max_sentence_chars=100):
     return '. '.join(result) + '.'
 
 
-def casualize_text(text):
-    if not text:
-        return text
-    try:
-        result = subprocess.run(
-            [PCAS_PATH, "-"],
-            input=text,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=30
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout
-        if result.stderr:
-            print(f"خطای pcas: {result.stderr.strip()}")
-        return text
-    except FileNotFoundError:
-        print(f"pcas پیدا نشد در: {PCAS_PATH}")
-        return text
-    except Exception as e:
-        print(f"خطای pcas: {e}")
-        return text
-
-
 def strip_links_and_junk(body):
     lines = body.split("\n")
     clean = []
@@ -174,7 +146,6 @@ def process_text(text, max_sentences=2):
     body = re.sub(r"#[^\s#]+", "", body)
 
     body = summarize_text(body, max_sentences=max_sentences, max_sentence_chars=100)
-    body = casualize_text(body)
 
     clean_lines = [l.strip() for l in body.split("\n") if l.strip()]
     body = "\n".join(clean_lines)
@@ -182,19 +153,27 @@ def process_text(text, max_sentences=2):
     return f"{body}\n\n{TARGET_TAG}"
 
 
-async def main():
+async def _main():
+    print("۱. شروع")
     os.makedirs(TEMP_DIR, exist_ok=True)
     client = EitaaClient(StringSession(SESSION))
+    print("۲. در حال اتصال...")
     await client.connect()
+    print("۳. متصل شد")
 
     if not await client.is_user_authorized():
         print("session نامعتبر است")
-        await client.disconnect()
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=10)
+        except Exception:
+            pass
         return
 
     state = load_state()
+    print("۴. state بارگذاری شد")
 
     for ch in SOURCE_CHANNELS:
+        print(f"۵. پردازش {ch}")
         try:
             last_id = state.get(ch, 0)
             new_msgs = []
@@ -246,6 +225,8 @@ async def main():
                 except Exception as inner_e:
                     print(f"خطا در ارسال {ch} id={msg.id}: {inner_e}")
 
+            save_state(state)
+
             if ch not in state:
                 async for m in client.iter_messages(ch, limit=1):
                     state[ch] = m.id
@@ -255,7 +236,21 @@ async def main():
             print(f"خطا در {ch}: {e}")
 
     save_state(state)
-    await client.disconnect()
+
+    try:
+        await asyncio.wait_for(client.disconnect(), timeout=10)
+    except asyncio.TimeoutError:
+        print("disconnect تایم‌اوت شد")
+    except Exception as e:
+        print(f"خطا در disconnect: {e}")
+    print("پایان")
+
+
+async def main():
+    try:
+        await asyncio.wait_for(_main(), timeout=120)
+    except asyncio.TimeoutError:
+        print("کل اسکریپت بیش از ۲ دقیقه طول کشید")
 
 
 asyncio.run(main())
