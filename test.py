@@ -176,13 +176,20 @@ async def _main():
         print(f"۵. پردازش {ch}")
         try:
             last_id = state.get(ch, 0)
-            new_msgs = []
+            limit = 3 if ch == "@akharinkhabar" else 5
 
-            # کاهش limit برای سرعت بیشتر
-            limit = 1 if ch == "@akharinkhabar" else 2
-            async for m in client.iter_messages(ch, limit=limit):
-                if m.id > last_id:
-                    new_msgs.append(m)
+            async def fetch():
+                msgs = []
+                async for m in client.iter_messages(ch, limit=limit):
+                    if m.id > last_id:
+                        msgs.append(m)
+                return msgs
+
+            try:
+                new_msgs = await asyncio.wait_for(fetch(), timeout=30)
+            except asyncio.TimeoutError:
+                print(f"تایم‌اوت در دریافت {ch}")
+                continue
 
             new_msgs.sort(key=lambda m: m.id)
 
@@ -229,11 +236,6 @@ async def _main():
 
             save_state(state)
 
-            if ch not in state:
-                async for m in client.iter_messages(ch, limit=1):
-                    state[ch] = m.id
-                    break
-
         except Exception as e:
             print(f"خطا در {ch}: {e}")
 
@@ -250,9 +252,9 @@ async def _main():
 
 async def main():
     try:
-        await asyncio.wait_for(_main(), timeout=240)
+        await asyncio.wait_for(_main(), timeout=600)
     except asyncio.TimeoutError:
-        print("کل اسکریپت بیش از ۴ دقیقه طول کشید")
+        print("کل اسکریپت بیش از ۱۰ دقیقه طول کشید")
 
 
 asyncio.run(main())
