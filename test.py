@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import re
-import subprocess
 from pyeitaa import EitaaClient, StringSession
 
 SESSION = os.environ.get(
@@ -22,11 +21,8 @@ TARGET_TAG = "•@iran_news_ET |#Bot"
 STATE_FILE = "state.json"
 TEMP_DIR = "temp_media"
 
-PCAS_PATH = r"C:\Users\Tarahan\AppData\Local\Python\pythoncore-3.15-64\Scripts\pcas.exe"
-
 LINK_PATTERN = re.compile(r"https?://\S+|www\.\S+")
 
-# فیلتر موضوعی عمومی (جنگ/سیاست/امنیت)
 WAR_KEYWORDS = [
     "جنگ", "ایران", "آمریکا", "امریکا", "کوبا", "نفتکش",
     "تنگه هرمز", "هرمز", "گاز", "رئیس جمهور", "رئیس‌جمهور",
@@ -41,7 +37,6 @@ WAR_KEYWORDS = [
     "وزیر دفاع", "فرمانده", "رزمنده", "شهید",
 ]
 
-# فیلتر ویژه کانال @akhbarapkh: فقط اخبار تعطیلی/غیرحضوری/حضوری/دورکاری
 AKHBARAPKH_KEYWORDS = [
     "تعطیل", "غیرحضوری", "غیر حضوری", "حضوری", "دورکاری",
     "دور کاری", "مدارس", "ادارات", "کارکنان", "دانش‌آموزان",
@@ -87,6 +82,16 @@ def is_akhbarapkh_related(text):
     return any(kw in text for kw in AKHBARAPKH_KEYWORDS)
 
 
+def _truncate_sentence(s, max_chars=100):
+    if len(s) <= max_chars:
+        return s
+    cut = s[:max_chars]
+    last_space = cut.rfind(" ")
+    if last_space > 40:
+        return cut[:last_space].rstrip() + "..."
+    return cut.rstrip() + "..."
+
+
 def summarize_text(text, max_sentences=2, max_sentence_chars=100):
     if not text or len(text.strip()) < 50:
         return text
@@ -114,56 +119,17 @@ def summarize_text(text, max_sentences=2, max_sentence_chars=100):
     return '. '.join(result) + '.'
 
 
-def _truncate_sentence(s, max_chars=100):
-    if len(s) <= max_chars:
-        return s
-    cut = s[:max_chars]
-    last_space = cut.rfind(" ")
-    if last_space > 40:
-        return cut[:last_space].rstrip() + "..."
-    return cut.rstrip() + "..."
-
-
-def casualize_text(text):
-    if not text:
-        return text
-    try:
-        result = subprocess.run(
-            [PCAS_PATH, "-"],
-            input=text,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=30
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout
-        if result.stderr:
-            print(f"خطای pcas: {result.stderr.strip()}")
-        return text
-    except FileNotFoundError:
-        print(f"pcas پیدا نشد در: {PCAS_PATH}")
-        return text
-    except Exception as e:
-        print(f"خطای pcas: {e}")
-        return text
-
-
 def strip_links_and_junk(body):
-    """حذف خطوط لینک‌دار، ایموجی‌های اضافه و خطوط کوتاه بی‌معنی"""
     lines = body.split("\n")
     clean = []
     for l in lines:
         s = l.strip()
         if not s:
             continue
-        # حذف خطوطی که لینک دارن
         if LINK_PATTERN.search(s):
             continue
-        # حذف خطوطی که فقط ایموجی/فلش/نقطه هستن
         if re.fullmatch(r"[\W_]+", s):
             continue
-        # حذف خطوط خیلی کوتاه
         if len(s) < 4:
             continue
         clean.append(s)
@@ -173,21 +139,15 @@ def strip_links_and_junk(body):
 def process_text(text, max_sentences=2):
     if not text:
         return ""
-    # حذف آخرین خط (تگ مبدأ)
     lines = text.rstrip().split("\n")
     if len(lines) > 1:
         lines = lines[:-1]
     body = "\n".join(lines).strip()
 
-    # حذف لینک‌ها و خطوط اضافه
     body = strip_links_and_junk(body)
-
-    # حذف هشتگ‌ها
     body = re.sub(r"#[^\s#]+", "", body)
 
-    # کوتاه‌سازی
     body = summarize_text(body, max_sentences=max_sentences, max_sentence_chars=100)
-    body = casualize_text(body)
 
     clean_lines = [l.strip() for l in body.split("\n") if l.strip()]
     body = "\n".join(clean_lines)
@@ -215,13 +175,11 @@ async def main():
             for msg in new_msgs:
                 text = msg.text or ""
 
-                # فیلتر لینک: اگه کل پیام لینک بود، رد کن
                 if has_link(text):
                     state[ch] = msg.id
                     print(f"لینک داشت، رد شد از {ch} id={msg.id}")
                     continue
 
-                # فیلتر موضوعی
                 if ch == "@akhbarapkh":
                     if not is_akhbarapkh_related(text):
                         state[ch] = msg.id
