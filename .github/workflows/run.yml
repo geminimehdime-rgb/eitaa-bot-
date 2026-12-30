@@ -24,9 +24,6 @@ jobs:
         run: python test.py
         env:
           EITAA_SESSION: ${{ secrets.EITAA_SESSION }}
-          HTTP_PROXY: http://85.9.87.26:8080
-          HTTPS_PROXY: http://85.9.87.26:8080
-          NO_PROXY: localhost,127.0.0.1,github.com,api.github.com
 
       - name: Commit state
         run: |
