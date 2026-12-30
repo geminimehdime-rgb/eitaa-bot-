@@ -14,7 +14,7 @@ SOURCE_CHANNELS = [
     "@inter_pashmam",
     "@akhbarapkh",
 ]
-TARGET_CHANNEL = "@iran_news_ET"
+TARGET_CHANNEL = "@mnmnkgj"
 TARGET_TAG = "•@iran_news_ET |#Bot"
 STATE_FILE = "state.json"
 TEMP_DIR = "temp_media"
@@ -178,7 +178,7 @@ async def _main():
             last_id = state.get(ch, 0)
             new_msgs = []
 
-            async for m in client.iter_messages(ch, limit=20):
+            async for m in client.iter_messages(ch, limit=5):
                 if m.id > last_id:
                     new_msgs.append(m)
 
@@ -220,7 +220,7 @@ async def _main():
 
                     state[ch] = msg.id
                     print(f"ارسال شد از {ch} -> id={msg.id}")
-                    await asyncio.sleep(1)
+                    await asyncio.sleep(0.5)
 
                 except Exception as inner_e:
                     print(f"خطا در ارسال {ch} id={msg.id}: {inner_e}")
@@ -249,9 +249,9 @@ async def _main():
 
 async def main():
     try:
-        await asyncio.wait_for(_main(), timeout=300)
+        await asyncio.wait_for(_main(), timeout=600)
     except asyncio.TimeoutError:
-        print("کل اسکریپت بیش از ۵ دقیقه طول کشید")
+        print("کل اسکریپت بیش از ۱۰ دقیقه طول کشید")
 
 
 asyncio.run(main())
