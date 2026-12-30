@@ -178,7 +178,9 @@ async def _main():
             last_id = state.get(ch, 0)
             new_msgs = []
 
-            async for m in client.iter_messages(ch, limit=5):
+            # کاهش limit برای سرعت بیشتر
+            limit = 1 if ch == "@akharinkhabar" else 2
+            async for m in client.iter_messages(ch, limit=limit):
                 if m.id > last_id:
                     new_msgs.append(m)
 
@@ -220,7 +222,6 @@ async def _main():
 
                     state[ch] = msg.id
                     print(f"ارسال شد از {ch} -> id={msg.id}")
-                    await asyncio.sleep(0.5)
 
                 except Exception as inner_e:
                     print(f"خطا در ارسال {ch} id={msg.id}: {inner_e}")
@@ -249,9 +250,9 @@ async def _main():
 
 async def main():
     try:
-        await asyncio.wait_for(_main(), timeout=600)
+        await asyncio.wait_for(_main(), timeout=240)
     except asyncio.TimeoutError:
-        print("کل اسکریپت بیش از ۱۰ دقیقه طول کشید")
+        print("کل اسکریپت بیش از ۴ دقیقه طول کشید")
 
 
 asyncio.run(main())
