@@ -1,9 +1,5 @@
 name: Run Eitaa Bot
 
-env:
-    EITAA_SESSION: ${{ secrets.EITAA_SESSION }}
-    http_proxy: http://46.209.15.187:8080
-    https_proxy: http://46.209.15.187:8080
 on:
   schedule:
     - cron: '*/5 * * * *'
@@ -28,6 +24,8 @@ jobs:
         run: python test.py
         env:
           EITAA_SESSION: ${{ secrets.EITAA_SESSION }}
+          http_proxy: http://46.209.15.187:8080
+          https_proxy: http://46.209.15.187:8080
 
       - name: Commit state
         run: |
