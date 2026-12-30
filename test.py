@@ -2,9 +2,10 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 from pyeitaa import EitaaClient, StringSession
 
-SESSION = os.environ.get("EITAA_SESSION")
+SESSION = "1eyJ0IjogImI5MjMuN2NiMTBjOGVmOC4xYjU2ZGM1XzU0MTY1MDYyIiwgImkiOiAiNjE2NDYzbXk5dzRraDMxX193ZWIifQ=="
 
 SOURCE_CHANNELS = [
     "@Squad_iran",
@@ -18,6 +19,8 @@ TARGET_CHANNEL = "@mnmnkgj"
 TARGET_TAG = "•@iran_news_ET |#Bot"
 STATE_FILE = "state.json"
 TEMP_DIR = "temp_media"
+
+PCAS_PATH = r"C:\Users\Tarahan\AppData\Local\Python\pythoncore-3.15-64\Scripts\pcas.exe"
 
 LINK_PATTERN = re.compile(r"https?://\S+|www\.\S+")
 
@@ -117,6 +120,31 @@ def summarize_text(text, max_sentences=2, max_sentence_chars=100):
     return '. '.join(result) + '.'
 
 
+def casualize_text(text):
+    if not text:
+        return text
+    try:
+        result = subprocess.run(
+            [PCAS_PATH, "-"],
+            input=text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout
+        if result.stderr:
+            print(f"خطای pcas: {result.stderr.strip()}")
+        return text
+    except FileNotFoundError:
+        print(f"pcas پیدا نشد در: {PCAS_PATH}")
+        return text
+    except Exception as e:
+        print(f"خطای pcas: {e}")
+        return text
+
+
 def strip_links_and_junk(body):
     lines = body.split("\n")
     clean = []
@@ -146,6 +174,7 @@ def process_text(text, max_sentences=2):
     body = re.sub(r"#[^\s#]+", "", body)
 
     body = summarize_text(body, max_sentences=max_sentences, max_sentence_chars=100)
+    body = casualize_text(body)
 
     clean_lines = [l.strip() for l in body.split("\n") if l.strip()]
     body = "\n".join(clean_lines)
@@ -154,10 +183,6 @@ def process_text(text, max_sentences=2):
 
 
 async def main():
-    if not SESSION:
-        print("EITAA_SESSION secret تنظیم نشده")
-        return
-
     os.makedirs(TEMP_DIR, exist_ok=True)
     client = EitaaClient(StringSession(SESSION))
     await client.connect()
