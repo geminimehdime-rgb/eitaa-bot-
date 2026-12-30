@@ -14,7 +14,7 @@ SOURCE_CHANNELS = [
     "@inter_pashmam",
     "@akhbarapkh",
 ]
-TARGET_CHANNEL = "@mnmnkgj"
+TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET |#Bot"
 STATE_FILE = "state.json"
 TEMP_DIR = "temp_media"
