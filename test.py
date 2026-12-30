@@ -2,12 +2,12 @@ import asyncio
 import json
 import os
 import re
-from pyeitaa import EitaaClient, StringSession
+from pyeitaa import EitaaClient, StringSession, errors
 
-SESSION = os.environ.get(
-    "EITAA_SESSION",
-    "1eyJ0IjogImI5MjMuN2NiMTBjOGVmOC4xYjU2ZGM1XzU0MTY1MDYyIiwgImkiOiAiNjE2NDYzbXk5dzRraDMxX193ZWIifQ=="
-)
+PHONE = "989175563566"
+CODE = os.environ.get("EITAA_CODE")
+CODE_HASH = os.environ.get("EITAA_CODE_HASH")
+
 SOURCE_CHANNELS = [
     "@Squad_iran",
     "@irDefender",
@@ -157,8 +157,21 @@ def process_text(text, max_sentences=2):
 
 async def main():
     os.makedirs(TEMP_DIR, exist_ok=True)
-    client = EitaaClient(StringSession(SESSION))
+    client = EitaaClient(StringSession())
     await client.connect()
+
+    if not await client.is_user_authorized():
+        try:
+            await client.sign_in(
+                phone=PHONE,
+                code=CODE,
+                phone_code_hash=CODE_HASH
+            )
+            print("ورود موفق بود!")
+        except errors.SessionPasswordNeededError:
+            password = os.environ.get("EITAA_PASSWORD")
+            await client.sign_in(password=password)
+
     state = load_state()
 
     for ch in SOURCE_CHANNELS:
