@@ -251,7 +251,7 @@ async def main():
     try:
         await asyncio.wait_for(_main(), timeout=600)
     except asyncio.TimeoutError:
-        print("کل اسکریپت بیش از ۱۰ دقیقه طول گذشت")
+        print("کل اسکریپت بیش از ۱۰ دقیقه طول کشید")
 
 
 asyncio.run(main())
