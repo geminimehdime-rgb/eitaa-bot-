@@ -12,6 +12,7 @@ SOURCE_CHANNELS = [
     "@IRAN_DIDEHBAN",
     "@akharinkhabar",
     "@inter_pashmam",
+    "@NewsRooz",
 ]
 TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET |#Bot"
@@ -40,6 +41,15 @@ AKHBARAPKH_KEYWORDS = [
     "دور کاری", "مدارس", "ادارات", "کارکنان", "دانش‌آموزان",
     "دانش آموزان", "آموزش و پرورش", "کلاس", "کلاس‌ها",
     "امتحان", "آزمون", "برف", "بارش", "سرد", "سرمای",
+    "مجازی", "غیرحضوری شد", "تعطیل شد", "سرما", "انرژی",
+    "آلودگی هوا", "آلودگی", "شاخص", "مقطع ابتدایی",
+    "پیش‌دبستانی", "مهدکودک", "دانشگاه", "ترم", "کرمان",
+    "تهران", "البرز", "اصفهان", "سمنان", "کارون", "خوزستان",
+]
+
+AD_KEYWORDS = [
+    "قرعه‌کشی", "قرعه کشی", "هدیه", "تبلیغات", "کد قرعه",
+    "پشتیبانی", "Laodice", "جایزه", "برنده", "کد شماره",
 ]
 
 SHORT_CHANNELS = {
@@ -48,6 +58,7 @@ SHORT_CHANNELS = {
     "@inter_pashmam": 1,
     "@Squad_iran": 2,
     "@irDefender": 2,
+    "@NewsRooz": 2,
 }
 
 
@@ -67,8 +78,16 @@ def has_link(text):
     return bool(LINK_PATTERN.search(text or ""))
 
 
+def is_ad(text):
+    if not text:
+        return False
+    return any(kw in text for kw in AD_KEYWORDS)
+
+
 def is_relevant(text):
     if not text:
+        return False
+    if is_ad(text):
         return False
     return any(kw in text for kw in WAR_KEYWORDS) or any(kw in text for kw in AKHBARAPKH_KEYWORDS)
 
@@ -180,7 +199,7 @@ async def _main():
 
                 if not is_relevant(text):
                     state[ch] = msg.id
-                    print(f"غیرمرتبط، رد شد از {ch} id={msg.id}")
+                    print(f"غیرمرتبط/تبلیغ، رد شد از {ch} id={msg.id}")
                     continue
 
                 max_sent = SHORT_CHANNELS.get(ch, 2)
