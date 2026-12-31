@@ -14,7 +14,7 @@ SOURCE_CHANNELS = [
     "@inter_pashmam",
     "@akhbarapkh",
 ]
-TARGET_CHANNEL = "@iran_news_ET"
+TARGET_CHANNEL = "@mnmnkgj"
 TARGET_TAG = "•@iran_news_ET |#Bot"
 STATE_FILE = "state.json"
 TEMP_DIR = "temp_media"
@@ -238,6 +238,7 @@ async def _main():
 
         except Exception as e:
             print(f"خطا در {ch}: {e}")
+            save_state(state)
 
     save_state(state)
 
