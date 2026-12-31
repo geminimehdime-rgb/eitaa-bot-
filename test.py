@@ -210,18 +210,27 @@ async def _main():
                         file_path = os.path.join(TEMP_DIR, f"{msg.id}.jpg")
                         downloaded = await client.download_media(msg, file=file_path)
                         if downloaded:
-                            await client.send_file(TARGET_CHANNEL, downloaded, caption=new_text)
-                            await asyncio.sleep(1)
+                            try:
+                                await client.send_file(TARGET_CHANNEL, downloaded, caption=new_text)
+                                await asyncio.sleep(2)
+                            except Exception as send_err:
+                                print(f"خطا در send_file {ch} id={msg.id}: {send_err}")
+                                if new_text.strip():
+                                    try:
+                                        await client.send_message(TARGET_CHANNEL, new_text)
+                                        await asyncio.sleep(2)
+                                    except Exception as msg_err:
+                                        print(f"خطا در send_message {ch} id={msg.id}: {msg_err}")
                             try:
                                 os.remove(downloaded)
                             except Exception:
                                 pass
                         elif new_text.strip():
                             await client.send_message(TARGET_CHANNEL, new_text)
-                            await asyncio.sleep(1)
+                            await asyncio.sleep(2)
                     elif new_text.strip():
                         await client.send_message(TARGET_CHANNEL, new_text)
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(2)
 
                     state[ch] = msg.id
                     print(f"ارسال شد از {ch} -> id={msg.id}")
