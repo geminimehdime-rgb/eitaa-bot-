@@ -2,7 +2,7 @@ name: Run Eitaa Bot
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -37,3 +38,14 @@ jobs:
           git add state.json
           git commit -m "Update state" || echo "No changes"
           git push
+
+      - name: Trigger next run
+        if: always()
+        run: |
+          sleep 10
+          curl -X POST \
+            -H "Authorization: Bearer ${{ secrets.GH_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            https://api.github.com/repos/${{ github.repository }}/actions/workflows/run.yml/dispatches \
+            -d '{"ref":"main"}'
