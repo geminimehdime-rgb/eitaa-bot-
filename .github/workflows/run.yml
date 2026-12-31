@@ -1,14 +1,5 @@
 name: Eitaa Bot — خبررسان ریل‌تایم ایتا (هر ~۱۰ دقیقه)
 
-# ── بازطراحی بر اساس معماری رصدبان (bale-bot.yml) ──
-# • زنجیرهٔ خودادامه موتور اصلی است: هر اجرا بعد از اتمام، با خواب تطبیقی تا مرز
-#   ۱۰دقیقه‌ای بعدی، اجرای بعدی را با workflow_dispatch روشن می‌کند.
-# • کرون پشتیبان (دقیقه‌های ۳/۱۳/۲۳/۳۳/۴۳/۵۳) فقط برای وقتی است که زنجیره گم شود.
-# • حافظهٔ ضدتکرار (state.json) روی شاخهٔ اختصاصی `eitaa-state` با force-push تک‌کامیتی
-#   ذخیره می‌شود تا main تمیز بماند.
-# • `concurrency` همهٔ اجراها را سریال می‌کند تا state هرگز هم‌زمان دو نسخه نداشته باشد.
-# • ریپو عمومی است → دقایق رانر رایگان و نامحدود؛ نگرانی سهمیه وجود ندارد.
-
 on:
   schedule:
     - cron: '3,13,23,33,43,53 * * * *'
@@ -99,7 +90,7 @@ jobs:
           [ "$SLEEP_S" -gt 660 ] && SLEEP_S=660
           echo "خواب تطبیقی: ${SLEEP_S}s تا مرز ۱۰دقیقه‌ای بعدی"
           sleep "$SLEEP_S"
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eitaa-bot.yml/dispatches" \
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/run.yml/dispatches" \
             -f ref="${GITHUB_REF_NAME}" --silent \
             && echo "چرخهٔ بعدی راه‌اندازی شد" \
             || echo "::warning::dispatch چرخهٔ بعد ناموفق — کرون پشتیبان ادامه می‌دهد"
