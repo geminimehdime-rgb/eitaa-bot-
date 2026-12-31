@@ -10,7 +10,6 @@ SOURCE_CHANNELS = [
     "@Squad_iran",
     "@irDefender",
     "@IRAN_DIDEHBAN",
-    "@akharinkhabar",
     "@inter_pashmam",
     "@NewsRooz",
 ]
