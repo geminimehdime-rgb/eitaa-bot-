@@ -48,7 +48,6 @@ SHORT_CHANNELS = {
     "@inter_pashmam": 1,
     "@Squad_iran": 2,
     "@irDefender": 2,
-    "@akhbarapkh": 2,
 }
 
 
@@ -68,16 +67,10 @@ def has_link(text):
     return bool(LINK_PATTERN.search(text or ""))
 
 
-def is_war_related(text):
+def is_relevant(text):
     if not text:
         return False
-    return any(kw in text for kw in WAR_KEYWORDS)
-
-
-def is_akhbarapkh_related(text):
-    if not text:
-        return False
-    return any(kw in text for kw in AKHBARAPKH_KEYWORDS)
+    return any(kw in text for kw in WAR_KEYWORDS) or any(kw in text for kw in AKHBARAPKH_KEYWORDS)
 
 
 def summarize_text(text, max_sentences=2):
@@ -185,16 +178,10 @@ async def _main():
             for msg in new_msgs:
                 text = msg.message or ""
 
-                if ch == "@akhbarapkh":
-                    if not is_akhbarapkh_related(text):
-                        state[ch] = msg.id
-                        print(f"غیرمرتبط (تعطیلی)، رد شد از {ch} id={msg.id}")
-                        continue
-                else:
-                    if not is_war_related(text):
-                        state[ch] = msg.id
-                        print(f"غیرمرتبط، رد شد از {ch} id={msg.id}")
-                        continue
+                if not is_relevant(text):
+                    state[ch] = msg.id
+                    print(f"غیرمرتبط، رد شد از {ch} id={msg.id}")
+                    continue
 
                 max_sent = SHORT_CHANNELS.get(ch, 2)
                 new_text = process_text(text, max_sentences=max_sent)
