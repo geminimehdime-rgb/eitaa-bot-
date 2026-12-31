@@ -186,11 +186,6 @@ async def _main():
             for msg in new_msgs:
                 text = msg.message or ""
 
-                if has_link(text):
-                    state[ch] = msg.id
-                    print(f"لینک داشت، رد شد از {ch} id={msg.id}")
-                    continue
-
                 if ch == "@akhbarapkh":
                     if not is_akhbarapkh_related(text):
                         state[ch] = msg.id
@@ -204,6 +199,11 @@ async def _main():
 
                 max_sent = SHORT_CHANNELS.get(ch, 2)
                 new_text = process_text(text, max_sentences=max_sent)
+
+                if not new_text.strip() or new_text.strip() == TARGET_TAG.strip():
+                    state[ch] = msg.id
+                    print(f"بعد از حذف لینک خالی شد، رد شد از {ch} id={msg.id}")
+                    continue
 
                 try:
                     if msg.media:
@@ -251,7 +251,7 @@ async def main():
     try:
         await asyncio.wait_for(_main(), timeout=600)
     except asyncio.TimeoutError:
-        print("کل اسکریپت بیش از ۱۰ دقیقه طول کشید")
+        print("کل اسکریپت بیش از ۱۰ دقیقه طول گذشت")
 
 
 asyncio.run(main())
