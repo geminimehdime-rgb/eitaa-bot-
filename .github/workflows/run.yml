@@ -1,51 +1,105 @@
-name: Run Eitaa Bot
+name: Eitaa Bot — خبررسان ریل‌تایم ایتا (هر ~۱۰ دقیقه)
+
+# ── بازطراحی بر اساس معماری رصدبان (bale-bot.yml) ──
+# • زنجیرهٔ خودادامه موتور اصلی است: هر اجرا بعد از اتمام، با خواب تطبیقی تا مرز
+#   ۱۰دقیقه‌ای بعدی، اجرای بعدی را با workflow_dispatch روشن می‌کند.
+# • کرون پشتیبان (دقیقه‌های ۳/۱۳/۲۳/۳۳/۴۳/۵۳) فقط برای وقتی است که زنجیره گم شود.
+# • حافظهٔ ضدتکرار (state.json) روی شاخهٔ اختصاصی `eitaa-state` با force-push تک‌کامیتی
+#   ذخیره می‌شود تا main تمیز بماند.
+# • `concurrency` همهٔ اجراها را سریال می‌کند تا state هرگز هم‌زمان دو نسخه نداشته باشد.
+# • ریپو عمومی است → دقایق رانر رایگان و نامحدود؛ نگرانی سهمیه وجود ندارد.
 
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
 
 concurrency:
   group: eitaa-bot
   cancel-in-progress: false
 
+permissions:
+  contents: write
+  actions: write
+
 jobs:
   run:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: write
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: دریافت ریپو
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: بارگذاری state از شاخهٔ eitaa-state
+        id: load-state
+        run: |
+          REF=$(git ls-remote origin refs/heads/eitaa-state | cut -f1)
+          if [ -z "$REF" ]; then
+            echo "شاخهٔ eitaa-state هنوز ساخته نشده — اولین اجرا"
+          elif git fetch --depth=1 origin eitaa-state 2>/dev/null \
+            && git show FETCH_HEAD:state.json > state.json 2>/dev/null \
+            && [ -s state.json ]; then
+            echo "state زنده از شاخهٔ eitaa-state بارگذاری شد ($REF)"
+          else
+            echo "::error::شاخهٔ eitaa-state موجود است اما بارگذاری نشد — این اجرا متوقف می‌شود"
+            exit 1
+          fi
+
+      - name: نصب پایتون
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
+      - name: نصب وابستگی‌ها
         run: pip install -r requirements.txt
 
-      - name: Run script
-        run: python test.py
+      - name: اجرای ربات ایتا
         env:
           EITAA_SESSION: ${{ secrets.EITAA_SESSION }}
+        run: python test.py
 
-      - name: Commit state
-        if: always()
+      - name: ثبت state در شاخهٔ eitaa-state
+        if: ${{ !cancelled() && steps.load-state.outcome == 'success' }}
         run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add state.json
-          git commit -m "Update state" || echo "No changes"
-          git push
+          git config user.name "eitaa-bot"
+          git config user.email "bot@users.noreply.github.com"
+          if [ ! -s state.json ]; then
+            echo "::warning::state.json خالی/گم است — چیزی ثبت نمی‌شود"
+            exit 0
+          fi
+          BLOB=$(git hash-object -w state.json)
+          git fetch --depth=1 origin eitaa-state 2>/dev/null || true
+          PREV=$(git rev-parse FETCH_HEAD:state.json 2>/dev/null || true)
+          if [ "$PREV" = "$BLOB" ]; then
+            echo "state تغییری نکرد — push لازم نیست"
+            exit 0
+          fi
+          TREE_ROOT=$(printf '100644 blob %s\tstate.json\n' "$BLOB" | git mktree)
+          COMMIT=$(git commit-tree "$TREE_ROOT" -m "state $(date -u +'%Y-%m-%dT%H:%MZ')")
+          for ATTEMPT in 1 2 3; do
+            if git push --force origin "$COMMIT:refs/heads/eitaa-state"; then
+              echo "state در تلاش $ATTEMPT ثبت شد"
+              exit 0
+            fi
+            echo "::warning::push state در تلاش $ATTEMPT ناموفق — ۱۵ ثانیه بعد دوباره"
+            sleep 15
+          done
+          echo "::error::ثبت state پس از سه تلاش ناموفق"
+          exit 1
 
-      - name: Trigger next run
+      - name: ادامهٔ زنجیرهٔ ۲۴ ساعته
         if: always()
+        env:
+          GH_TOKEN: ${{ secrets.BOT_DISPATCH_TOKEN }}
         run: |
-          sleep 10
-          curl -X POST \
-            -H "Authorization: Bearer ${{ secrets.GH_TOKEN }}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            https://api.github.com/repos/${{ github.repository }}/actions/workflows/run.yml/dispatches \
-            -d '{"ref":"main"}'
+          NOW_S=$(date +%s)
+          NEXT=$(( (NOW_S / 600 + 1) * 600 + 75 ))
+          SLEEP_S=$(( NEXT - NOW_S ))
+          [ "$SLEEP_S" -lt 60 ] && SLEEP_S=60
+          [ "$SLEEP_S" -gt 660 ] && SLEEP_S=660
+          echo "خواب تطبیقی: ${SLEEP_S}s تا مرز ۱۰دقیقه‌ای بعدی"
+          sleep "$SLEEP_S"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/eitaa-bot.yml/dispatches" \
+            -f ref="${GITHUB_REF_NAME}" --silent \
+            && echo "چرخهٔ بعدی راه‌اندازی شد" \
+            || echo "::warning::dispatch چرخهٔ بعد ناموفق — کرون پشتیبان ادامه می‌دهد"
