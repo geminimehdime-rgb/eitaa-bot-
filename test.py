@@ -12,7 +12,6 @@ SOURCE_CHANNELS = [
     "@IRAN_DIDEHBAN",
     "@akharinkhabar",
     "@inter_pashmam",
-    "@akhbarapkh",
 ]
 TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET |#Bot"
