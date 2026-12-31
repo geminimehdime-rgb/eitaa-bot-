@@ -81,24 +81,14 @@ def is_akhbarapkh_related(text):
     return any(kw in text for kw in AKHBARAPKH_KEYWORDS)
 
 
-def _truncate_sentence(s, max_chars=100):
-    if len(s) <= max_chars:
-        return s
-    cut = s[:max_chars]
-    last_space = cut.rfind(" ")
-    if last_space > 40:
-        return cut[:last_space].rstrip() + "..."
-    return cut.rstrip() + "..."
-
-
-def summarize_text(text, max_sentences=2, max_sentence_chars=100):
+def summarize_text(text, max_sentences=2):
     if not text or len(text.strip()) < 50:
         return text
 
     sentences = re.split(r'[.!?؟۔\n]+', text)
     sentences = [s.strip() for s in sentences if len(s.strip()) > 10]
     if len(sentences) <= max_sentences:
-        return ' '.join(_truncate_sentence(s, max_sentence_chars) for s in sentences)
+        return text
 
     words = re.findall(r'\w+', text)
     freq = {}
@@ -108,13 +98,11 @@ def summarize_text(text, max_sentences=2, max_sentence_chars=100):
     scored = []
     for s in sentences:
         score = sum(freq.get(w, 0) for w in re.findall(r'\w+', s))
-        length_penalty = len(s) / 100
-        scored.append((score / length_penalty if length_penalty > 0 else score, s))
+        scored.append((score, s))
 
     scored.sort(reverse=True)
     top = set(s for _, s in scored[:max_sentences])
     result = [s for s in sentences if s in top]
-    result = [_truncate_sentence(s, max_sentence_chars) for s in result]
     return '. '.join(result) + '.'
 
 
@@ -150,7 +138,7 @@ def process_text(text, max_sentences=2):
     body = strip_links_and_junk(body)
     body = re.sub(r"#[^\s#]+", "", body)
 
-    body = summarize_text(body, max_sentences=max_sentences, max_sentence_chars=100)
+    body = summarize_text(body, max_sentences=max_sentences)
 
     clean_lines = [l.strip() for l in body.split("\n") if l.strip()]
     body = "\n".join(clean_lines)
@@ -164,17 +152,14 @@ async def _main():
 
     state = load_state()
     session_str = state.get("session") or SESSION
-    print("session از state/Secret بارگذاری شد")
 
     client = EitaaClient(StringSession(session_str), receive_updates=False)
     await client.connect()
     print("متصل شد")
 
-    # ذخیره session تازه در state (برای تمدید خودکار)
     try:
         state["session"] = client.session.save()
         save_state(state)
-        print("session تازه ذخیره شد")
     except Exception as e:
         print(f"خطا در ذخیره session: {e}")
 
