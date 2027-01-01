@@ -4,15 +4,14 @@ import json
 import os
 import re
 import logging
+import mimetypes
+
 from pathlib import Path
 from collections import Counter
-
 from pyeitaa import EitaaClient, StringSession, functions
 
 
-# ==========================================
-# NOVA / TM NEWS BOT - EITAA ONLY
-# ==========================================
+# ================= CONFIG =================
 
 SESSION = os.getenv("EITAA_SESSION", "")
 
@@ -27,17 +26,14 @@ SOURCE_CHANNELS = [
 TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET | #Bot"
 
-STATE_FILE = Path("state.json")
+STATE_FILE = "state.json"
 TEMP_DIR = Path("temp_media")
 
 MESSAGE_LIMIT = 10
 SEND_DELAY = 3
 MAX_RETRIES = 3
 
-
-# ==========================================
-# KEYWORDS
-# ==========================================
+# ================= KEYWORDS =================
 
 WAR_KEYWORDS = [
     "جنگ", "ایران", "آمریکا", "امریکا", "کوبا",
@@ -78,38 +74,28 @@ SHORT_CHANNELS = {
     "@NewsRooz": 2,
 }
 
-
-# ==========================================
-# LOGGING
-# ==========================================
+# ================= LOGGING =================
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
+    format="%(asctime)s | %(levelname)s | %(message)s"
 )
 
-log = logging.getLogger("EitaaNewsBot")
+log = logging.getLogger("EITAA")
 
 
-# ==========================================
-# STATE
-# ==========================================
+# ================= STATE =================
 
 def load_state():
-    if not STATE_FILE.exists():
+    if not os.path.exists(STATE_FILE):
         return {}
 
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except Exception as e:
-        log.error("State read error: %s", e)
-        raise RuntimeError("state.json is unreadable; refusing to reset it.")
+    with open(STATE_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def save_state(state):
-    temp = STATE_FILE.with_suffix(".tmp")
+    temp = STATE_FILE + ".tmp"
 
     with open(temp, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
@@ -117,9 +103,7 @@ def save_state(state):
     os.replace(temp, STATE_FILE)
 
 
-# ==========================================
-# TEXT CLEANING
-# ==========================================
+# ================= TEXT =================
 
 LINK_PATTERN = re.compile(
     r"https?://\S+|www\.\S+",
@@ -127,37 +111,35 @@ LINK_PATTERN = re.compile(
 )
 
 DOMAIN_PATTERN = re.compile(
-    r"\b[\w.-]+\.(?:com|net|org|co|io|me|info|xyz)\b",
+    r"\b[\w.-]+\.(com|net|org|co|io|me|info|xyz)\b",
     re.IGNORECASE
 )
 
-HASHTAG_PATTERN = re.compile(r"(?<!\w)#[\w\u0600-\u06FF]+")
-
 MENTION_PATTERN = re.compile(r"(?<!\w)@[A-Za-z0-9_]+")
+HASHTAG_PATTERN = re.compile(r"(?<!\w)#[\w\u0600-\u06FF]+")
 
 
 def is_ad(text):
-    text = (text or "").lower()
-    return any(word.lower() in text for word in AD_KEYWORDS)
+    return any(k.lower() in text.lower() for k in AD_KEYWORDS)
 
 
 def is_relevant(text):
     if not text or is_ad(text):
         return False
 
-    keywords = WAR_KEYWORDS + SCHOOL_KEYWORDS
-
-    return any(word in text for word in keywords)
+    return any(
+        k in text
+        for k in WAR_KEYWORDS + SCHOOL_KEYWORDS
+    )
 
 
 def clean_text(text):
     if not text:
         return ""
 
-    lines = []
+    output = []
 
     for line in text.splitlines():
-
         line = line.strip()
 
         if not line:
@@ -169,10 +151,7 @@ def clean_text(text):
         if DOMAIN_PATTERN.search(line):
             continue
 
-        # Remove channel IDs and mentions
         line = MENTION_PATTERN.sub("", line)
-
-        # Remove hashtags including #t
         line = HASHTAG_PATTERN.sub("", line)
 
         line = re.sub(r"\s+", " ", line).strip()
@@ -183,97 +162,144 @@ def clean_text(text):
         if re.fullmatch(r"[\W_]+", line):
             continue
 
-        lines.append(line)
+        output.append(line)
 
-    return "\n".join(lines).strip()
+    return "\n".join(output)
 
-
-# ==========================================
-# SIMPLE TEXT SUMMARIZER
-# ==========================================
 
 def summarize_text(text, max_sentences=2):
-
     if not text or len(text) < 100:
         return text
 
     sentences = re.split(r"[.!?؟\n]+", text)
 
     sentences = [
-        s.strip()
-        for s in sentences
+        s.strip() for s in sentences
         if len(s.strip()) > 15
     ]
 
     if len(sentences) <= max_sentences:
         return text
 
-    words = re.findall(r"\w+", text.lower())
-
-    frequencies = Counter(words)
+    frequencies = Counter(
+        re.findall(r"\w+", text.lower())
+    )
 
     scored = []
 
     for index, sentence in enumerate(sentences):
-
-        sentence_words = re.findall(
-            r"\w+",
-            sentence.lower()
-        )
+        words = re.findall(r"\w+", sentence.lower())
 
         score = sum(
-            frequencies.get(word, 0)
-            for word in sentence_words
+            frequencies.get(w, 0)
+            for w in words
         )
 
         scored.append((score, index, sentence))
 
     best = sorted(
         scored,
-        key=lambda x: x[0],
         reverse=True
     )[:max_sentences]
 
-    best_indices = {item[1] for item in best}
+    indexes = {item[1] for item in best}
 
-    result = [
-        sentence
-        for index, sentence in enumerate(sentences)
-        if index in best_indices
-    ]
-
-    return ". ".join(result) + "."
+    return ". ".join(
+        s for i, s in enumerate(sentences)
+        if i in indexes
+    ) + "."
 
 
 def process_text(text, channel):
-
     body = clean_text(text)
 
     if not body:
         return ""
 
-    max_sentences = SHORT_CHANNELS.get(channel, 2)
-
     body = summarize_text(
         body,
-        max_sentences=max_sentences
+        SHORT_CHANNELS.get(channel, 2)
     )
 
-    body = body.strip()
-
-    if not body:
+    if not body.strip():
         return ""
 
-    return f"{body}\n\n{TARGET_TAG}"
+    return body.strip() + "\n\n" + TARGET_TAG
 
 
-# ==========================================
-# MEDIA
-# ==========================================
+# ================= MEDIA TYPE =================
+
+def get_media_extension(msg):
+    """
+    تشخیص پسوند اصلی رسانه برای جلوگیری از ارسال
+    عکس و فیلم به شکل فایل بدون نوع.
+    """
+
+    file_info = getattr(msg, "file", None)
+
+    ext = getattr(file_info, "ext", None)
+    mime = getattr(file_info, "mime_type", None)
+
+    name = getattr(file_info, "name", None)
+
+    if name:
+        name_ext = Path(name).suffix.lower()
+        if name_ext:
+            ext = name_ext
+
+    if ext:
+        ext = ext.lower()
+
+    if getattr(msg, "photo", None):
+        return ".jpg"
+
+    if ext in [".gif"]:
+        return ".gif"
+
+    if mime == "image/gif":
+        return ".gif"
+
+    if mime and mime.startswith("image/"):
+        return mimetypes.guess_extension(mime) or ".jpg"
+
+    if mime and mime.startswith("video/"):
+        return mimetypes.guess_extension(mime) or ".mp4"
+
+    if ext:
+        return ext
+
+    return ".bin"
+
+
+def get_media_kind(msg, ext):
+    file_info = getattr(msg, "file", None)
+    mime = getattr(file_info, "mime_type", None)
+
+    if ext == ".gif" or mime == "image/gif":
+        return "GIF"
+
+    if getattr(msg, "photo", None):
+        return "PHOTO"
+
+    if mime and mime.startswith("image/"):
+        return "PHOTO"
+
+    if mime and mime.startswith("video/"):
+        return "VIDEO"
+
+    if ext in [".mp4", ".mov", ".m4v", ".webm"]:
+        return "VIDEO"
+
+    return "FILE"
+
+
+# ================= DOWNLOAD MEDIA =================
 
 async def download_media(client, msg, channel):
 
     TEMP_DIR.mkdir(exist_ok=True)
+
+    ext = get_media_extension(msg)
 
     safe_channel = re.sub(
         r"[^a-zA-Z0-9_-]",
@@ -281,12 +307,12 @@ async def download_media(client, msg, channel):
         channel
     )
 
-    file_path = TEMP_DIR / f"{safe_channel}_{msg.id}"
+    path = TEMP_DIR / f"{safe_channel}_{msg.id}{ext}"
 
     try:
         downloaded = await client.download_media(
             msg,
-            file=str(file_path)
+            file=str(path)
         )
 
         if downloaded:
@@ -295,31 +321,31 @@ async def download_media(client, msg, channel):
         return None
 
     except Exception as e:
-        log.error(
-            "Download failed %s id=%s: %s",
-            channel,
-            msg.id,
-            e
-        )
-
+        log.error("Download error: %s", e)
         return None
 
 
-async def send_media_with_retry(
-    client,
-    channel,
-    file_path,
-    caption
-):
+# ================= SEND MEDIA =================
+
+async def send_media(client, file_path, caption, kind):
 
     for attempt in range(1, MAX_RETRIES + 1):
 
         try:
 
+            # فایل با پسوند صحیح ارسال می‌شود.
+            # send_file در این کتابخانه برای رسانه استفاده می‌شود.
+
             await client.send_file(
-                channel,
+                TARGET_CHANNEL,
                 file_path,
                 caption=caption
+            )
+
+            log.info(
+                "%s sent successfully: %s",
+                kind,
+                Path(file_path).name
             )
 
             return True
@@ -338,18 +364,19 @@ async def send_media_with_retry(
     return False
 
 
-async def send_text_with_retry(
-    client,
-    channel,
-    text
-):
+# ================= SEND TEXT =================
+
+async def send_text(client, text):
+
+    if not text:
+        return True
 
     for attempt in range(1, MAX_RETRIES + 1):
 
         try:
 
             await client.send_message(
-                channel,
+                TARGET_CHANNEL,
                 text
             )
 
@@ -369,26 +396,20 @@ async def send_text_with_retry(
     return False
 
 
-# ==========================================
-# MESSAGE PROCESSING
-# ==========================================
+# ================= PROCESS MESSAGE =================
 
-async def process_message(
-    client,
-    channel,
-    msg
-):
+async def process_message(client, channel, msg):
 
     original_text = msg.message or ""
 
-    if not is_relevant(original_text):
+    media = bool(getattr(msg, "media", None))
 
+    if not is_relevant(original_text):
         log.info(
             "Skipped irrelevant/ad: %s id=%s",
             channel,
             msg.id
         )
-
         return True
 
     caption = process_text(
@@ -396,9 +417,7 @@ async def process_message(
         channel
     )
 
-    # Media may contain useful visual information
-    # even when its caption is empty.
-    if msg.media:
+    if media:
 
         downloaded = await download_media(
             client,
@@ -406,74 +425,48 @@ async def process_message(
             channel
         )
 
-        if downloaded:
+        if not downloaded:
+            log.error("Media download failed: %s", msg.id)
+            return False
 
-            try:
+        ext = Path(downloaded).suffix.lower()
+        kind = get_media_kind(msg, ext)
 
-                sent = await send_media_with_retry(
-                    client,
-                    TARGET_CHANNEL,
-                    downloaded,
-                    caption
-                )
+        try:
 
-                if sent:
-                    log.info(
-                        "Media sent: %s id=%s",
-                        channel,
-                        msg.id
-                    )
-
-                    return True
-
-                log.error(
-                    "Media delivery failed: %s id=%s",
-                    channel,
-                    msg.id
-                )
-
-                return False
-
-            finally:
-
-                try:
-                    os.remove(downloaded)
-                except OSError:
-                    pass
-
-        log.warning(
-            "Media download failed; trying text fallback."
-        )
-
-        if caption:
-            return await send_text_with_retry(
+            success = await send_media(
                 client,
-                TARGET_CHANNEL,
-                caption
+                downloaded,
+                caption,
+                kind
             )
 
-        return False
+            return success
 
-    if caption:
+        finally:
 
-        return await send_text_with_retry(
-            client,
-            TARGET_CHANNEL,
-            caption
-        )
+            try:
+                os.remove(downloaded)
+            except OSError:
+                pass
 
-    return True
+    return await send_text(
+        client,
+        caption
+    )
 
 
-# ==========================================
-# CHANNEL PROCESSING
-# ==========================================
+# ================= CHANNEL PROCESSOR =================
 
 async def process_channel(client, channel, state):
 
-    log.info("Processing %s", channel)
-
     last_id = int(state.get(channel, 0))
+
+    log.info(
+        "Processing %s | Last ID: %s",
+        channel,
+        last_id
+    )
 
     peer = await client.get_input_entity(channel)
 
@@ -491,16 +484,11 @@ async def process_channel(client, channel, state):
     )
 
     messages = [
-        msg
-        for msg in result.messages
-        if getattr(msg, "id", 0) > last_id
+        m for m in result.messages
+        if getattr(m, "id", 0) > last_id
     ]
 
     messages.sort(key=lambda m: m.id)
-
-    if not messages:
-        log.info("No new messages: %s", channel)
-        return
 
     for msg in messages:
 
@@ -515,46 +503,36 @@ async def process_channel(client, channel, state):
             if not success:
 
                 log.error(
-                    "Stopping channel to retry later: %s id=%s",
-                    channel,
+                    "Delivery failed; will retry later: %s",
                     msg.id
                 )
 
                 break
 
             state[channel] = msg.id
-
             save_state(state)
 
             await asyncio.sleep(SEND_DELAY)
 
         except Exception as e:
 
-            log.error(
-                "Message processing error %s id=%s: %s",
-                channel,
+            log.exception(
+                "Message error %s: %s",
                 msg.id,
                 e
             )
 
-            # Do not advance the state after an error.
             break
 
 
-# ==========================================
-# MAIN
-# ==========================================
+# ================= MAIN =================
 
 async def main():
 
-    print("=" * 45)
-    print("       EITAA NEWS BOT")
-    print("=" * 45)
+    print("[START] Eitaa News Bot")
 
     if not SESSION.strip():
-        raise RuntimeError(
-            "EITAA_SESSION is not configured."
-        )
+        raise RuntimeError("EITAA_SESSION is missing")
 
     TEMP_DIR.mkdir(exist_ok=True)
 
@@ -567,23 +545,11 @@ async def main():
 
     try:
 
-        log.info("Connecting to Eitaa...")
+        print("[CONNECT] Connecting to Eitaa...")
 
         await client.connect()
 
-        log.info("Connected successfully.")
-
-        try:
-
-            state["session"] = client.session.save()
-            save_state(state)
-
-        except Exception as e:
-
-            log.warning(
-                "Session state update failed: %s",
-                e
-            )
+        print("[OK] Connected.")
 
         for channel in SOURCE_CHANNELS:
 
@@ -597,7 +563,7 @@ async def main():
 
             except Exception as e:
 
-                log.error(
+                log.exception(
                     "Channel error %s: %s",
                     channel,
                     e
@@ -605,47 +571,31 @@ async def main():
 
             save_state(state)
 
-        log.info("All channels processed.")
+        print("[DONE] All channels processed.")
 
     finally:
 
         try:
-
             await asyncio.wait_for(
                 client.disconnect(),
                 timeout=10
             )
-
         except Exception as e:
+            log.warning("Disconnect error: %s", e)
 
-            log.warning(
-                "Disconnect issue: %s",
-                e
-            )
-
-        log.info("Connection closed.")
+        print("[DISCONNECT] Connection closed.")
 
 
 if __name__ == "__main__":
 
     try:
-
         asyncio.run(
-            asyncio.wait_for(
-                main(),
-                timeout=600
-            )
+            asyncio.wait_for(main(), timeout=600)
         )
 
     except asyncio.TimeoutError:
-
         log.error("Execution timed out.")
 
-    except KeyboardInterrupt:
-
-        log.warning("Stopped by user.")
-
     except Exception:
-
-        log.exception("Fatal execution error.")
+        log.exception("Fatal error")
         raise
