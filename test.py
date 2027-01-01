@@ -405,6 +405,8 @@ def process_text(text, max_sentences=2):
         r"(?im)^.*انعکاس تی وی.*$",
         r"(?im)^.*برای دیدن واقعیت.*$",
         r"(?im)^.*برای دیدن اخبار.*$",
+        r"(?im)^.*رسانه خبری.*$",
+        r"(?im)^.*در فضای مجازی.*$",
     ]
 
     for pattern in ad_patterns:
@@ -422,7 +424,7 @@ def process_text(text, max_sentences=2):
         if not line:
             continue
 
-        if line in ("|", "▫️", "♻️", "🔝"):
+        if line in ("|", "▫️", "♻️", "🔝","🚨","☑️","👇"):
             continue
 
         lines.append(line)
