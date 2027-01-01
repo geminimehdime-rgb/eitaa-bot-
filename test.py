@@ -1,10 +1,44 @@
 import asyncio
+import importlib.metadata
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
-from pyeitaa import EitaaClient, StringSession, functions
+
+def update_eitaa_library():
+    """Update eitaax before importing pyeitaa, so the new code is loaded."""
+    package_name = "eitaax"
+    try:
+        try:
+            old_version = importlib.metadata.version(package_name)
+        except importlib.metadata.PackageNotFoundError:
+            old_version = None
+
+        print("[UPDATE] بررسی نسخه کتابخانه ایتا...")
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--upgrade", "--no-cache-dir", package_name],
+            check=True,
+            timeout=240,
+        )
+        new_version = importlib.metadata.version(package_name)
+        if old_version != new_version:
+            print(f"[UPDATE] نسخه کتابخانه تغییر کرد: {old_version or 'نصب‌نشده'} -> {new_version}")
+        else:
+            print(f"[UPDATE] کتابخانه به‌روز است: {new_version}")
+    except Exception as exc:
+        try:
+            installed = importlib.metadata.version(package_name)
+        except importlib.metadata.PackageNotFoundError:
+            raise RuntimeError("نصب eitaax ناموفق بود و نسخه‌ای از آن روی سیستم وجود ندارد.") from exc
+        print(f"[UPDATE] بروزرسانی آنلاین انجام نشد؛ نسخه نصب‌شده {installed} استفاده می‌شود: {exc}")
+
+
+update_eitaa_library()
+
+from pyeitaa import EitaaClient, StringSession
 
 # ============================================================
 # تنظیمات
@@ -12,7 +46,16 @@ from pyeitaa import EitaaClient, StringSession, functions
 
 # نشست ورود ایتا را مستقیم اینجا قرار بده.
 # مقدار قبلی که در گفتگو فرستاده شد افشاشده محسوب می‌شود؛ از نشست تازه استفاده کن.
-SESSION = "1eyJ0IjogIjQ1MjYuYzlhY2UwNjZmZi4xYjcyNzk2XzU0MTY1MDYyIiwgImkiOiAiNjE2NDYzbXliZjg5c3MxX193ZWIifQ=="
+# این‌ها مقادیر پیش‌فرض عمومی کلاینت وب EitaaPy هستند، نه توکن ورود حساب.
+API_ID = 1025907
+API_HASH = "452b0359b988148995f22ff0f4229750"
+
+# اگر نشست StringSession داری، می‌توانی بار اول اینجا واردش کنی.
+# پس از اجرا، نسخه تازه نشست به‌طور خودکار در eitaa_session.txt ذخیره می‌شود.
+# اگر خالی بماند، کتابخانه ورود تعاملی با شماره و کد تأیید را انجام می‌دهد.
+SESSION = ""
+SESSION_FILE = Path("eitaa_session.txt")
+SQLITE_SESSION_NAME = "eitaa_account"
 
 SOURCE_CHANNELS = [
     "@Squad_iran",
@@ -236,75 +279,37 @@ def process_text(text, max_sentences=2):
 # دریافت پیام‌های جدید
 # ============================================================
 
-async def fetch_new_messages(client, peer, last_id, channel):
-    """پیام‌های جدید را صفحه‌بندی می‌کند تا پیام‌های قدیمی‌تر جا نمانند."""
+async def fetch_new_messages(client, channel, last_id):
+    """دریافت پیام‌ها با API سطح‌بالای کتابخانه؛ بدون فراخوانی خام GetHistoryRequest."""
+    messages = []
+
     if last_id <= 0:
-        # اولین اجرا: فقط ۵ پیام آخر؛ تاریخچه کامل کانال ناگهان ارسال نمی‌شود.
-        result = await client(functions.messages.GetHistoryRequest(
-            peer=peer,
+        async for msg in client.iter_messages(
+            channel,
             limit=INITIAL_MESSAGES,
-            offset_id=0,
-            offset_date=None,
-            add_offset=0,
-            max_id=0,
-            min_id=0,
-            hash=0,
-        ))
-        messages = [
-            msg for msg in getattr(result, "messages", [])
-            if getattr(msg, "id", None) is not None
-        ]
-        messages.sort(key=lambda msg: msg.id)
+            reverse=True,
+        ):
+            if getattr(msg, "id", None) is not None:
+                messages.append(msg)
+
+        messages.sort(key=lambda item: int(item.id))
         print(
             f"[HISTORY] {channel}: اجرای اول؛ "
             f"حداکثر {INITIAL_MESSAGES} پیام آخر بررسی می‌شود."
         )
         return messages
 
-    collected = {}
-    seen_ids = set()
-    offset_id = 0
+    async for msg in client.iter_messages(
+        channel,
+        min_id=last_id,
+        reverse=True,
+    ):
+        if getattr(msg, "id", None) is not None and int(msg.id) > last_id:
+            messages.append(msg)
 
-    while True:
-        result = await client(functions.messages.GetHistoryRequest(
-            peer=peer,
-            limit=HISTORY_PAGE_SIZE,
-            offset_id=offset_id,
-            offset_date=None,
-            add_offset=0,
-            max_id=0,
-            min_id=0,
-            hash=0,
-        ))
-
-        batch = [
-            msg for msg in getattr(result, "messages", [])
-            if getattr(msg, "id", None) is not None
-        ]
-        if not batch:
-            break
-
-        page_ids = {int(msg.id) for msg in batch}
-        fresh_ids = page_ids - seen_ids
-        if not fresh_ids:
-            # جلوگیری از حلقه بی‌نهایت در صورت رفتار غیرمنتظره سرور.
-            break
-        seen_ids.update(fresh_ids)
-
-        for msg in batch:
-            if int(msg.id) > last_id:
-                collected[int(msg.id)] = msg
-
-        oldest_id = min(page_ids)
-        if oldest_id <= last_id:
-            break
-        if len(batch) < HISTORY_PAGE_SIZE:
-            break
-
-        # offset_id صفحه بعد را به سمت پیام‌های قدیمی‌تر می‌برد.
-        offset_id = oldest_id
-
-    return [collected[msg_id] for msg_id in sorted(collected)]
+    # جلوگیری از تکرار احتمالی و اطمینان از ترتیب قدیمی به جدید
+    unique = {int(item.id): item for item in messages}
+    return [unique[msg_id] for msg_id in sorted(unique)]
 
 
 # ============================================================
@@ -394,8 +399,7 @@ async def process_channel(client, channel, state):
     last_id = get_last_id(state, channel)
     print(f"\n[CHANNEL] پردازش {channel} | آخرین شناسه: {last_id}")
 
-    peer = await client.get_input_entity(channel)
-    new_messages = await fetch_new_messages(client, peer, last_id, channel)
+    new_messages = await fetch_new_messages(client, channel, last_id)
 
     if not new_messages:
         print(f"[CHANNEL] پیام جدیدی در {channel} نیست.")
@@ -465,38 +469,78 @@ async def process_channel(client, channel, state):
                     print(f"[MEDIA] حذف فایل موقت ناموفق بود: {e}")
 
 
+def load_session_string():
+    """نشست تازه ذخیره‌شده اولویت دارد؛ SESSION فقط مقدار اولیه است."""
+    try:
+        if SESSION_FILE.exists():
+            saved = SESSION_FILE.read_text(encoding="utf-8").strip()
+            if saved:
+                print("[SESSION] نشست ذخیره‌شده بارگذاری شد.")
+                return saved
+    except OSError as exc:
+        print(f"[SESSION] خواندن فایل نشست ناموفق بود: {exc}")
+
+    return SESSION.strip()
+
+
+def save_session_string(client):
+    """ذخیره StringSession پس از تمدید احتمالی توکن داخلی یا تغییرات نشست."""
+    try:
+        session_value = client.session.save()
+        if not isinstance(session_value, str) or not session_value.strip():
+            print("[SESSION] خروجی ذخیره نشست معتبر نبود؛ ذخیره انجام نشد.")
+            return
+
+        temp_path = SESSION_FILE.with_suffix(SESSION_FILE.suffix + ".tmp")
+        temp_path.write_text(session_value, encoding="utf-8")
+        os.replace(temp_path, SESSION_FILE)
+        print(f"[SESSION] نشست به‌روز ذخیره شد: {SESSION_FILE}")
+    except Exception as exc:
+        print(f"[SESSION] ذخیره نشست ممکن نشد: {exc}")
+
+
 # ============================================================
 # اجرای اصلی
 # ============================================================
 
 async def _main():
-    session_str = SESSION.strip()
-    if not session_str or session_str == "اینجا_نشست_جدید_ایتا_را_وارد_کن":
-        raise RuntimeError(
-            "مقدار SESSION را در ابتدای فایل با نشست جدید ایتا جایگزین کن."
-        )
-
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
     state = load_state()
 
-    # نشست در state.json ذخیره نمی‌شود.
+    saved_session = load_session_string()
+    if saved_session:
+        session_arg = StringSession(saved_session)
+        print("[SESSION] استفاده از StringSession موجود.")
+    else:
+        # اولین ورود: start شماره، کد ورود و در صورت نیاز رمز دومرحله‌ای را می‌پرسد.
+        session_arg = SQLITE_SESSION_NAME
+        print("[SESSION] نشست ذخیره‌شده‌ای نیست؛ ورود اولیه انجام می‌شود.")
+
     client = EitaaClient(
-        StringSession(session_str),
+        session_arg,
+        api_id=API_ID,
+        api_hash=API_HASH,
         receive_updates=False,
+        request_retries=3,
     )
 
     connected = False
     try:
-        print("[START] اتصال به ایتا...")
-        await client.connect()
+        print("[START] اتصال و بررسی ورود به ایتا...")
+        # start() نشست را بررسی می‌کند و در صورت نیاز ورود را از کاربر می‌گیرد.
+        # توکن مجوز داخلی ایتا توسط خود eitaax هنگام انقضا تازه می‌شود.
+        await client.start()
         connected = True
-        print("[OK] اتصال برقرار شد.")
+
+        me = await client.get_me()
+        account_name = getattr(me, "username", None) or getattr(me, "first_name", None) or "کاربر"
+        print(f"[OK] اتصال و ورود برقرار شد: {account_name}")
 
         for channel in SOURCE_CHANNELS:
             try:
                 await process_channel(client, channel, state)
-            except Exception as e:
-                print(f"[ERROR] خطا در کانال {channel}: {e}")
+            except Exception as exc:
+                print(f"[ERROR] خطا در کانال {channel}: {exc}")
                 save_state(state)
 
         save_state(state)
@@ -505,12 +549,18 @@ async def _main():
     finally:
         if connected:
             try:
-                await asyncio.wait_for(client.disconnect(), timeout=10)
+                await asyncio.wait_for(client.disconnect(), timeout=15)
                 print("[DISCONNECT] اتصال بسته شد.")
             except asyncio.TimeoutError:
-                print("[DISCONNECT] بستن اتصال بیشتر از ۱۰ ثانیه طول کشید.")
-            except Exception as e:
-                print(f"[DISCONNECT] خطا هنگام بستن اتصال: {e}")
+                print("[DISCONNECT] بستن اتصال بیشتر از ۱۵ ثانیه طول کشید.")
+            except Exception as exc:
+                print(f"[DISCONNECT] خطا هنگام بستن اتصال: {exc}")
+
+        # برای StringSession، رشته جدید (در صورت تغییر) ذخیره می‌شود.
+        if saved_session:
+            save_session_string(client)
+        else:
+            print(f"[SESSION] نشست ورود در فایل SQLite کتابخانه نگهداری می‌شود: {SQLITE_SESSION_NAME}.session")
 
 
 async def main():
@@ -519,7 +569,9 @@ async def main():
     except asyncio.TimeoutError:
         print("[TIMEOUT] اجرای کل اسکریپت بیشتر از ۱۰ دقیقه طول کشید.")
     except Exception as e:
+        import traceback
         print(f"[FATAL] اجرای برنامه متوقف شد: {e}")
+        traceback.print_exc()
 
 
 if __name__ == "__main__":
