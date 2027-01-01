@@ -20,6 +20,13 @@ jobs:
       - name: Install Telethon
         run: pip install "Telethon>=1,<2"
 
+      - name: Check Telegram Secrets
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          python -c "import os,sys; names=['TELEGRAM_API_ID','TELEGRAM_API_HASH']; missing=[n for n in names if not os.getenv(n)]; print('Missing:', missing if missing else 'None'); sys.exit(bool(missing))"
+
       - name: Test Telegram Connection
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
