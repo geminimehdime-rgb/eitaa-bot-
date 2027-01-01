@@ -389,36 +389,50 @@ def process_text(text, max_sentences=2):
     if not text:
         return ""
 
-    # حذف خط امضای کانال منبع
+    # حذف امضای کانال مقصد از پیام‌های قبلاً پردازش‌شده
     text = re.sub(
-        r"(?m)^\s*اخبار\s*روز\s*ایران\s*🗓?\s*\|?\s*$",
+        r"(?im)^[ \t]*•?[ \t]*@iran_news_ET[ \t]*\|[ \t]*#Bot[ \t]*$",
         "",
         text
     )
 
-    # حذف آیدی‌ها و هشتگ‌های منبع
+    # حذف تبلیغات و معرفی کانال‌ها
+    ad_patterns = [
+        r"(?im)^.*مرجع اصلی اخبار.*$",
+        r"(?im)^.*اخبار محرمانه.*$",
+        r"(?im)^.*فوق سری.*$",
+        r"(?im)^.*مرجع رسمی اخبار جهان.*$",
+        r"(?im)^.*انعکاس تی وی.*$",
+        r"(?im)^.*برای دیدن واقعیت.*$",
+        r"(?im)^.*برای دیدن اخبار.*$",
+    ]
+
+    for pattern in ad_patterns:
+        text = re.sub(pattern, "", text)
+
+    # حذف آیدی‌ها و هشتگ‌های مبدأ
     text = MENTION_PATTERN.sub("", text)
     text = HASHTAG_PATTERN.sub("", text)
 
-    # حذف خط‌های خالی اضافی
-    lines = [
-        line.strip()
-        for line in text.splitlines()
-        if line.strip() and line.strip() != "|"
-    ]
+    # پاک‌سازی خطوط خالی و تزئینی
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+
+        if not line:
+            continue
+
+        if line in ("|", "▫️", "♻️", "🔝"):
+            continue
+
+        lines.append(line)
 
     body = "\n".join(lines).strip()
 
     if not body:
         return ""
 
-    # خلاصه‌سازی
-    body = summarize_text(
-        body,
-        max_sentences=max_sentences
-    )
-
-    # مرتب‌سازی نهایی
+    body = summarize_text(body, max_sentences=max_sentences)
     body = re.sub(r"\n{2,}", "\n", body).strip()
 
     return f"{body}\n\n{TARGET_TAG}"
