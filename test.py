@@ -82,6 +82,7 @@ AD_KEYWORDS = [
 
 SHORT_CHANNELS = {
     "@akharinkhabar": 1,
+    "@didebaanir": 1,
     "@IRAN_DIDEHBAN": 1,
     "@inter_pashmam": 1,
     "@Squad_iran": 2,
