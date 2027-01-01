@@ -53,9 +53,8 @@ API_HASH = "452b0359b988148995f22ff0f4229750"
 # اگر نشست StringSession داری، می‌توانی بار اول اینجا واردش کنی.
 # پس از اجرا، نسخه تازه نشست به‌طور خودکار در eitaa_session.txt ذخیره می‌شود.
 # اگر خالی بماند، کتابخانه ورود تعاملی با شماره و کد تأیید را انجام می‌دهد.
-SESSION = ""
+SESSION = os.getenv("EITAA_SESSION", "").strip()
 SESSION_FILE = Path("eitaa_session.txt")
-SQLITE_SESSION_NAME = "eitaa_account"
 
 SOURCE_CHANNELS = [
     "@Squad_iran",
@@ -64,6 +63,10 @@ SOURCE_CHANNELS = [
     "@inter_pashmam",
     "@NewsRooz",
 ]
+
+# آیدی کانال‌هایی که باید از متن پست مبدأ حذف شوند.
+# برای حذف آیدی کانال جدید، آن را به این فهرست اضافه کن.
+REMOVE_CHANNEL_IDS = SOURCE_CHANNELS + ["@akharinkhabar"]
 
 TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET |#Bot"
@@ -257,13 +260,64 @@ def strip_links_and_junk(body):
     return result.strip()
 
 
+def remove_source_channel_ids(text):
+    """آیدی کانال‌های مبدأ را از متن حذف می‌کند؛ تگ مقصد بعداً اضافه می‌شود."""
+    if not text:
+        return ""
+
+    # فقط آیدی‌هایی حذف می‌شوند که در REMOVE_CHANNEL_IDS تعریف شده‌اند.
+    # این کار از حذف اشتباهی آیدی افراد یا کانال‌های دیگری که در خبر ذکر شده‌اند جلوگیری می‌کند.
+    escaped_ids = [re.escape(item.lstrip("@")) for item in REMOVE_CHANNEL_IDS if item]
+    if not escaped_ids:
+        return text
+
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9_])@(?:" + "|".join(escaped_ids) + r")(?![A-Za-z0-9_])",
+        re.IGNORECASE,
+    )
+
+    cleaned_lines = []
+    for line in text.splitlines():
+        # خطوط انتساب/امضای کانال مبدأ را یک‌جا حذف کن؛
+        # مثلاً: - @Inter_PaShmam | #160
+        # این کار مانع باقی‌ماندن عدد، خط تیره یا جداکننده پس از حذف هشتگ می‌شود.
+        if pattern.search(line):
+            continue
+        if line.strip():
+            cleaned_lines.append(line)
+
+    return "\n".join(cleaned_lines).strip()
+
+
+def remove_hashtags(text):
+    """حذف همه هشتگ‌ها مانند #t و #خبر، حتی اگر به متن چسبیده باشند."""
+    if not text:
+        return ""
+
+    # هر عبارت از # تا انتهای همان کلمه/بخش بدون فاصله حذف می‌شود.
+    # الگو # تنها را هم حذف می‌کند تا علامت اضافه باقی نماند.
+    text = re.sub(r"#[^\s#]*", " ", text)
+
+    cleaned_lines = []
+    for line in text.splitlines():
+        line = re.sub(r"[ \t]{2,}", " ", line).strip()
+        # جداکننده‌های باقی‌مانده در ابتدا/انتهای خط را جمع می‌کند.
+        line = re.sub(r"^[|•·،,:：\-–—\s]+|[|•·،,:：\-–—\s]+$", "", line)
+        if line:
+            cleaned_lines.append(line)
+
+    return "\n".join(cleaned_lines).strip()
+
+
 def process_text(text, max_sentences=2):
     # برای مدیای بدون کپشن، تگ کانال به‌تنهایی کپشن می‌شود.
     if not text or not text.strip():
         return TARGET_TAG
 
+    # حذف شناسه کانال‌های مبدأ و تمام هشتگ‌های متن مبدأ
+    text = remove_source_channel_ids(text)
     body = strip_links_and_junk(text.strip())
-    body = re.sub(r"#[^\s#]+", "", body)
+    body = remove_hashtags(body)
     body = summarize_text(body, max_sentences=max_sentences)
 
     clean_lines = [line.strip() for line in body.splitlines() if line.strip()]
@@ -470,17 +524,23 @@ async def process_channel(client, channel, state):
 
 
 def load_session_string():
-    """نشست تازه ذخیره‌شده اولویت دارد؛ SESSION فقط مقدار اولیه است."""
+    """در GitHub Actions نشست از متغیر EITAA_SESSION خوانده می‌شود.
+    در اجرای محلی، فایل eitaa_session.txt هم می‌تواند استفاده شود.
+    """
+    if SESSION:
+        print("[SESSION] نشست از تنظیم اجرای برنامه بارگذاری شد.")
+        return SESSION
+
     try:
         if SESSION_FILE.exists():
             saved = SESSION_FILE.read_text(encoding="utf-8").strip()
             if saved:
-                print("[SESSION] نشست ذخیره‌شده بارگذاری شد.")
+                print("[SESSION] نشست ذخیره‌شده از فایل بارگذاری شد.")
                 return saved
     except OSError as exc:
         print(f"[SESSION] خواندن فایل نشست ناموفق بود: {exc}")
 
-    return SESSION.strip()
+    return ""
 
 
 def save_session_string(client):
@@ -508,16 +568,15 @@ async def _main():
     state = load_state()
 
     saved_session = load_session_string()
-    if saved_session:
-        session_arg = StringSession(saved_session)
-        print("[SESSION] استفاده از StringSession موجود.")
-    else:
-        # اولین ورود: start شماره، کد ورود و در صورت نیاز رمز دومرحله‌ای را می‌پرسد.
-        session_arg = SQLITE_SESSION_NAME
-        print("[SESSION] نشست ذخیره‌شده‌ای نیست؛ ورود اولیه انجام می‌شود.")
+    if not saved_session:
+        raise RuntimeError(
+            "نشست ورود پیدا نشد. یک‌بار ورود اولیه را روی رایانه محلی انجام بده "
+            "و مقدار StringSession را در GitHub Actions با نام EITAA_SESSION تنظیم کن. "
+            "در GitHub Actions از client.start() تعاملی استفاده نمی‌شود."
+        )
 
     client = EitaaClient(
-        session_arg,
+        StringSession(saved_session),
         api_id=API_ID,
         api_hash=API_HASH,
         receive_updates=False,
@@ -526,14 +585,17 @@ async def _main():
 
     connected = False
     try:
-        print("[START] اتصال و بررسی ورود به ایتا...")
-        # start() نشست را بررسی می‌کند و در صورت نیاز ورود را از کاربر می‌گیرد.
-        # توکن مجوز داخلی ایتا توسط خود eitaax هنگام انقضا تازه می‌شود.
-        await client.start()
+        print("[START] اتصال با نشست موجود به ایتا...")
+        # connect() تعاملی نیست؛ get_me() بلافاصله معتبر بودن نشست را می‌سنجد.
+        await client.connect()
         connected = True
 
         me = await client.get_me()
-        account_name = getattr(me, "username", None) or getattr(me, "first_name", None) or "کاربر"
+        account_name = (
+            getattr(me, "username", None)
+            or getattr(me, "first_name", None)
+            or "کاربر"
+        )
         print(f"[OK] اتصال و ورود برقرار شد: {account_name}")
 
         for channel in SOURCE_CHANNELS:
@@ -556,11 +618,8 @@ async def _main():
             except Exception as exc:
                 print(f"[DISCONNECT] خطا هنگام بستن اتصال: {exc}")
 
-        # برای StringSession، رشته جدید (در صورت تغییر) ذخیره می‌شود.
-        if saved_session:
-            save_session_string(client)
-        else:
-            print(f"[SESSION] نشست ورود در فایل SQLite کتابخانه نگهداری می‌شود: {SQLITE_SESSION_NAME}.session")
+        # این فایل در اجرای محلی ذخیره می‌شود؛ runnerهای GitHub موقت‌اند.
+        save_session_string(client)
 
 
 async def main():
