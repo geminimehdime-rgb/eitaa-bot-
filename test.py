@@ -307,27 +307,31 @@ def clean_text(text):
 # SUMMARIZER
 # ==========================================
 
+
 def summarize_text(text, max_sentences=2):
+
+    try:
+        max_sentences = int(max_sentences)
+    except (TypeError, ValueError):
+        max_sentences = 2
+
+    max_sentences = max(1, max_sentences)
 
     if not text or len(text.strip()) < 50:
         return text
 
-    sentences = re.split(
-        r"[.!?؟۔\n]+",
-        text
-    )
+    sentences = re.split(r"[.!?؟۔\n]+", text)
 
     sentences = [
-        sentence.strip()
-        for sentence in sentences
-        if len(sentence.strip()) > 10
+        s.strip()
+        for s in sentences
+        if len(s.strip()) > 10
     ]
 
     if len(sentences) <= max_sentences:
         return text
 
     words = re.findall(r"\w+", text.lower())
-
     frequency = Counter(words)
 
     scored = []
@@ -344,9 +348,7 @@ def summarize_text(text, max_sentences=2):
             for word in sentence_words
         )
 
-        scored.append(
-            (score, index, sentence)
-        )
+        scored.append((score, index, sentence))
 
     best = sorted(
         scored,
@@ -354,15 +356,12 @@ def summarize_text(text, max_sentences=2):
         reverse=True
     )[:max_sentences]
 
-    selected_indexes = {
-        item[1]
-        for item in best
-    }
+    selected = {item[1] for item in best}
 
     result = [
         sentence
         for index, sentence in enumerate(sentences)
-        if index in selected_indexes
+        if index in selected
     ]
 
     return ". ".join(result) + "."
