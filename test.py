@@ -553,22 +553,14 @@ async def send_media(client, file_path, caption, kind="MEDIA"):
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            if kind == "PHOTO":
-                await client.send_file(
-                    TARGET_CHANNEL,
-                    file_path,
-                    caption=caption or "",
-                    force_document=False,
-                    mime_type="image/jpeg"
-                )
-            else:
-                await client.send_file(
-                    TARGET_CHANNEL,
-                    file_path,
-                    caption=caption or "",
-                    force_document=False
-                )
+            await client.send_file(
+                TARGET_CHANNEL,
+                file_path,
+                caption=caption or "",
+                force_document=False
+            )
 
+            log.info("[MEDIA TYPE] %s", kind)
             return True
 
         except Exception as e:
@@ -645,9 +637,10 @@ async def process_message(client, channel, msg):
             kind = get_media_kind(msg)
 
             success = await send_media(
-                client,
-                file_path,
-                caption
+                    client,
+                    file_path,
+                    caption,
+                    kind=kind
             )
 
             if success:
