@@ -26,7 +26,6 @@ SOURCE_CHANNELS = [
     "@jaarchi",
     "@enecastv",
     "@foqeserri",
-    "@MEDIA_NEWS_OFFICIAL",
     "@AkhbareFori",
     "@rasadmilitary",
 ]
