@@ -371,20 +371,44 @@ def summarize_text(text, max_sentences=2):
 # PROCESS TEXT
 # ==========================================
 
-def process_text(text, channel):
-    body = clean_text(text)
+def process_text(text, max_sentences=2):
+    if not text:
+        return ""
+
+    # حذف خط امضای کانال منبع
+    text = re.sub(
+        r"(?m)^\s*اخبار\s*روز\s*ایران\s*🗓?\s*\|?\s*$",
+        "",
+        text
+    )
+
+    # حذف آیدی‌ها و هشتگ‌های منبع
+    text = MENTION_PATTERN.sub("", text)
+    text = HASHTAG_PATTERN.sub("", text)
+
+    # حذف خط‌های خالی اضافی
+    lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and line.strip() != "|"
+    ]
+
+    body = "\n".join(lines).strip()
 
     if not body:
         return ""
 
+    # خلاصه‌سازی
     body = summarize_text(
         body,
-        SHORT_CHANNELS.get(channel, 2)
+        max_sentences=max_sentences
     )
 
-    return f"{body.strip()}\n\n{TARGET_TAG}"
+    # مرتب‌سازی نهایی
+    body = re.sub(r"\n{2,}", "\n", body).strip()
 
-
+    return f"{body}\n\n{TARGET_TAG}"
+    
 # ==========================================
 # MEDIA
 # ==========================================
