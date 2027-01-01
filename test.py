@@ -549,6 +549,12 @@ async def send_media(client, file_path, caption, kind="MEDIA"):
 # ==========================================
 
 async def process_message(client, channel, msg, sent_hashes):
+    # عکس‌های کانال MEDIA_NEWS_OFFICIAL بازنشر نشوند؛ متن پیام همچنان بررسی می‌شود.
+    source_name = str(channel).strip().lower().lstrip("@")
+    if source_name == "media_news_official" and getattr(msg, "photo", None):
+        log.info("[PHOTO BLOCKED] %s | ID=%s", channel, msg.id)
+        return True
+
     original_text = getattr(msg, "message", None) or ""
 
     # پیام بدون متن ممکن است رسانه داشته باشد؛ برای هش از متن خالی استفاده می‌شود.
