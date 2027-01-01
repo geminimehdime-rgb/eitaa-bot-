@@ -1,12 +1,10 @@
-
 import asyncio
+import hashlib
 import json
 import os
 import re
 import logging
 import mimetypes
-
-from pathlib import Path
 from collections import Counter
 
 from pyeitaa import EitaaClient, StringSession, functions
@@ -25,7 +23,6 @@ SOURCE_CHANNELS = [
     "@inter_pashmam",
     "@NewsRooz",
     "@didebaanir",
-    
     "@jaarchi",
     "@enecastv",
     "@foqeserri",
@@ -38,11 +35,15 @@ TARGET_CHANNEL = "@iran_news_ET"
 TARGET_TAG = "•@iran_news_ET | #Bot"
 
 STATE_FILE = "state.json"
+SENT_HASHES_FILE = "sent_hashes.json"
 TEMP_DIR = "temp_media"
 
 MESSAGE_LIMIT = 10
 SEND_DELAY = 3
 MAX_RETRIES = 3
+
+# حداکثر تعداد هش‌های نگهداری‌شده برای جلوگیری از بزرگ‌شدن نامحدود فایل
+MAX_SAVED_HASHES = 20000
 
 
 # ==========================================
@@ -123,13 +124,24 @@ DOMAIN_PATTERN = re.compile(
     re.IGNORECASE
 )
 
-# این دو الگو برای حذف آیدی و هشتگ هستند
-MENTION_PATTERN = re.compile(
-    r"(?<![\w])@[A-Za-z0-9_]{3,}"
-)
+MENTION_PATTERN = re.compile(r"(?<![\w])@[A-Za-z0-9_]{3,}")
+HASHTAG_PATTERN = re.compile(r"(?<!\w)#[\w\u0600-\u06FF]+")
 
-HASHTAG_PATTERN = re.compile(
-    r"(?<!\w)#[\w\u0600-\u06FF]+"
+SOURCE_PROMO_PATTERNS = [
+    r"(?im)^.*مرجع اصلی اخبار.*$",
+    r"(?im)^.*اخبار محرمانه.*$",
+    r"(?im)^.*فوق\s*سری.*$",
+    r"(?im)^.*مرجع رسمی اخبار جهان.*$",
+    r"(?im)^.*انعکاس تی.?وی.*$",
+    r"(?im)^.*برای دیدن واقعیت.*$",
+    r"(?im)^.*برای دیدن اخبار.*$",
+    r"(?im)^.*رسانه خبری.*$",
+    r"(?im)^.*در فضای مجازی.*$",
+    r"(?im)^.*اخبار روز ایران\s*🗓?\s*\|?.*$",
+]
+
+TARGET_TAG_PATTERN = re.compile(
+    r"(?im)^[ \t]*•?[ \t]*@iran_news_ET[ \t]*\|[ \t]*#Bot[ \t]*$"
 )
 
 
@@ -141,7 +153,6 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s"
 )
-
 log = logging.getLogger("EITAA_BOT")
 
 
@@ -150,34 +161,52 @@ log = logging.getLogger("EITAA_BOT")
 # ==========================================
 
 def load_state():
-
     if not os.path.exists(STATE_FILE):
         return {}
 
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-
         return data if isinstance(data, dict) else {}
-
     except Exception as e:
         log.error("State load error: %s", e)
         return {}
 
 
 def save_state(state):
-
     temp = STATE_FILE + ".tmp"
-
     with open(temp, "w", encoding="utf-8") as f:
-        json.dump(
-            state,
-            f,
-            ensure_ascii=False,
-            indent=2
-        )
-
+        json.dump(state, f, ensure_ascii=False, indent=2)
     os.replace(temp, STATE_FILE)
+
+
+def load_sent_hashes():
+    if not os.path.exists(SENT_HASHES_FILE):
+        return set()
+
+    try:
+        with open(SENT_HASHES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        if isinstance(data, list):
+            return set(str(item) for item in data)
+
+        return set()
+    except Exception as e:
+        log.error("Sent hashes load error: %s", e)
+        return set()
+
+
+def save_sent_hashes(sent_hashes):
+    # مرتب‌سازی برای ذخیره پایدار و محدودکردن حجم فایل
+    values = list(sent_hashes)
+    if len(values) > MAX_SAVED_HASHES:
+        values = values[-MAX_SAVED_HASHES:]
+
+    temp = SENT_HASHES_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(values, f, ensure_ascii=False, indent=2)
+    os.replace(temp, SENT_HASHES_FILE)
 
 
 # ==========================================
@@ -185,23 +214,15 @@ def save_state(state):
 # ==========================================
 
 def has_hidden_link(msg):
-
     for attr in ("entities", "caption_entities"):
-
         entities = getattr(msg, attr, None) or []
 
         for entity in entities:
-
             entity_type = type(entity).__name__.lower()
 
-            # لینک مخفی متصل به متن
-            if "texturl" in entity_type:
+            if "texturl" in entity_type or "textlink" in entity_type:
                 return True
 
-            if "textlink" in entity_type:
-                return True
-
-            # لینک مستقیم در entity
             if getattr(entity, "url", None):
                 return True
 
@@ -209,16 +230,12 @@ def has_hidden_link(msg):
 
 
 def has_button_link(msg):
-
     markup = getattr(msg, "reply_markup", None)
-
     if not markup:
         return False
 
     for row in getattr(markup, "rows", []) or []:
-
         for button in getattr(row, "buttons", []) or []:
-
             if getattr(button, "url", None):
                 return True
 
@@ -229,22 +246,17 @@ def has_button_link(msg):
 
 
 def has_linked_content(msg):
-
     text = getattr(msg, "message", None) or ""
 
-    # لینک مخفی
     if has_hidden_link(msg):
         return True
 
-    # لینک دکمه‌ها
     if has_button_link(msg):
         return True
 
-    # لینک مستقیم
     if LINK_PATTERN.search(text):
         return True
 
-    # دامنه
     if DOMAIN_PATTERN.search(text):
         return True
 
@@ -256,14 +268,11 @@ def has_linked_content(msg):
 # ==========================================
 
 def is_ad(text):
-
     if not text:
         return False
 
-    return any(
-        keyword.lower() in text.lower()
-        for keyword in AD_KEYWORDS
-    )
+    lowered = text.lower()
+    return any(keyword.lower() in lowered for keyword in AD_KEYWORDS)
 
 
 # ==========================================
@@ -271,75 +280,75 @@ def is_ad(text):
 # ==========================================
 
 def is_relevant(text):
-
     if not text:
         return False
 
     if is_ad(text):
         return False
 
-    keywords = WAR_KEYWORDS + SCHOOL_KEYWORDS
-
-    return any(
-        keyword in text
-        for keyword in keywords
-    )
+    return any(keyword in text for keyword in WAR_KEYWORDS + SCHOOL_KEYWORDS)
 
 
 # ==========================================
-# CLEAN TEXT
+# TEXT CLEANING
 # ==========================================
-
-
-SOURCE_FOOTER_PATTERN = re.compile(
-    r"اخبار\s*روز\s*ایران\s*🗓?\s*\|?",
-    re.IGNORECASE
-)
 
 def clean_text(text):
     if not text:
         return ""
 
-    # حذف امضای کانال مبدأ
-    text = SOURCE_FOOTER_PATTERN.sub("", text)
+    text = TARGET_TAG_PATTERN.sub("", text)
 
-    # حذف آیدی کانال‌های مبدأ
-    text = MENTION_PATTERN.sub("", text)
+    for pattern in SOURCE_PROMO_PATTERNS:
+        text = re.sub(pattern, "", text)
 
-    # حذف هشتگ‌های مبدأ
-    text = HASHTAG_PATTERN.sub("", text)
+    lines = []
 
-    # مرتب‌سازی فاصله‌ها
-    text = re.sub(r"[ \t]+", " ", text)
+    for line in text.splitlines():
+        line = line.strip()
+
+        if not line:
+            continue
+
+        line = MENTION_PATTERN.sub("", line)
+        line = HASHTAG_PATTERN.sub("", line)
+        line = re.sub(r"[ \t]+", " ", line)
+        line = line.strip()
+
+        if not line:
+            continue
+
+        if re.fullmatch(r"[\W_]+", line):
+            continue
+
+        if line in ("|", "▫️", "♻️", "🔝", "🚨", "☑️", "👇"):
+            continue
+
+        lines.append(line)
+
+    text = "\n".join(lines)
     text = re.sub(r"\n{3,}", "\n\n", text)
-
     return text.strip()
-
 
 
 # ==========================================
 # SUMMARIZER
 # ==========================================
 
-
 def summarize_text(text, max_sentences=2):
-
     try:
-        max_sentences = int(max_sentences)
+        max_sentences = max(1, int(max_sentences))
     except (TypeError, ValueError):
         max_sentences = 2
-
-    max_sentences = max(1, max_sentences)
 
     if not text or len(text.strip()) < 50:
         return text
 
     sentences = re.split(r"[.!?؟۔\n]+", text)
-
     sentences = [
-        s.strip()
-        for s in sentences
-        if len(s.strip()) > 10
+        sentence.strip()
+        for sentence in sentences
+        if len(sentence.strip()) > 10
     ]
 
     if len(sentences) <= max_sentences:
@@ -349,19 +358,9 @@ def summarize_text(text, max_sentences=2):
     frequency = Counter(words)
 
     scored = []
-
     for index, sentence in enumerate(sentences):
-
-        sentence_words = re.findall(
-            r"\w+",
-            sentence.lower()
-        )
-
-        score = sum(
-            frequency.get(word, 0)
-            for word in sentence_words
-        )
-
+        sentence_words = re.findall(r"\w+", sentence.lower())
+        score = sum(frequency.get(word, 0) for word in sentence_words)
         scored.append((score, index, sentence))
 
     best = sorted(
@@ -370,95 +369,87 @@ def summarize_text(text, max_sentences=2):
         reverse=True
     )[:max_sentences]
 
-    selected = {item[1] for item in best}
-
+    selected_indexes = {item[1] for item in best}
     result = [
         sentence
         for index, sentence in enumerate(sentences)
-        if index in selected
+        if index in selected_indexes
     ]
 
     return ". ".join(result) + "."
 
 
 # ==========================================
-# PROCESS TEXT
+# DUPLICATE DETECTION
 # ==========================================
 
-def process_text(text, max_sentences=2):
+def normalize_news(text):
     if not text:
         return ""
 
-    # حذف امضای کانال مقصد از پیام‌های قبلاً پردازش‌شده
-    text = re.sub(
-        r"(?im)^[ \t]*•?[ \t]*@iran_news_ET[ \t]*\|[ \t]*#Bot[ \t]*$",
-        "",
-        text
-    )
+    text = clean_text(text)
 
-    # حذف تبلیغات و معرفی کانال‌ها
-    ad_patterns = [
-        r"(?im)^.*مرجع اصلی اخبار.*$",
-        r"(?im)^.*اخبار محرمانه.*$",
-        r"(?im)^.*فوق سری.*$",
-        r"(?im)^.*مرجع رسمی اخبار جهان.*$",
-        r"(?im)^.*انعکاس تی وی.*$",
-        r"(?im)^.*برای دیدن واقعیت.*$",
-        r"(?im)^.*برای دیدن اخبار.*$",
-        r"(?im)^.*رسانه خبری.*$",
-        r"(?im)^.*در فضای مجازی.*$",
-    ]
+    # حذف نشانه‌های مقصد و یکسان‌سازی فاصله‌ها
+    text = re.sub(r"@iran_news_ET|#Bot", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text)
 
-    for pattern in ad_patterns:
-        text = re.sub(pattern, "", text)
+    # یکسان‌سازی چند نویسه رایج فارسی/عربی
+    text = text.replace("ي", "ی").replace("ك", "ک")
+    text = text.replace("\u200c", " ")
+    text = re.sub(r"\s+", " ", text)
 
-    # حذف آیدی‌ها و هشتگ‌های مبدأ
-    text = MENTION_PATTERN.sub("", text)
-    text = HASHTAG_PATTERN.sub("", text)
+    return text.strip().lower()
 
-    # پاک‌سازی خطوط خالی و تزئینی
-    lines = []
-    for line in text.splitlines():
-        line = line.strip()
 
-        if not line:
-            continue
+def get_news_hash(text):
+    normalized = normalize_news(text)
 
-        if line in ("|", "▫️", "♻️", "🔝","🚨","☑️","👇"):
-            continue
+    if not normalized:
+        return ""
 
-        lines.append(line)
+    return hashlib.sha256(
+        normalized.encode("utf-8")
+    ).hexdigest()
 
-    body = "\n".join(lines).strip()
+
+# ==========================================
+# PROCESS TEXT
+# ==========================================
+
+def process_text(text, channel):
+    if not text:
+        return ""
+
+    body = clean_text(text)
+    if not body:
+        return ""
+
+    max_sentences = SHORT_CHANNELS.get(channel, 2)
+    body = summarize_text(body, max_sentences=max_sentences)
+    body = re.sub(r"\n{2,}", "\n", body).strip()
 
     if not body:
         return ""
 
-    body = summarize_text(body, max_sentences=max_sentences)
-    body = re.sub(r"\n{2,}", "\n", body).strip()
-
     return f"{body}\n\n{TARGET_TAG}"
-    
+
+
 # ==========================================
 # MEDIA
 # ==========================================
 
 def get_media_extension(msg):
-
     if getattr(msg, "photo", None):
         return ".jpg"
 
     file_info = getattr(msg, "file", None)
 
     if file_info:
-
         ext = getattr(file_info, "ext", None)
-
         if ext:
             return ext
 
         mime = getattr(file_info, "mime_type", None)
-
         if mime:
             return mimetypes.guess_extension(mime) or ".bin"
 
@@ -466,11 +457,8 @@ def get_media_extension(msg):
 
 
 def get_media_kind(msg):
-
     file_info = getattr(msg, "file", None)
-
     mime = getattr(file_info, "mime_type", None) if file_info else None
-
     ext = get_media_extension(msg).lower()
 
     if getattr(msg, "photo", None):
@@ -492,16 +480,10 @@ def get_media_kind(msg):
 
 
 async def download_media(client, msg, channel):
-
     os.makedirs(TEMP_DIR, exist_ok=True)
 
     ext = get_media_extension(msg)
-
-    safe_channel = re.sub(
-        r"[^a-zA-Z0-9_-]",
-        "_",
-        channel
-    )
+    safe_channel = re.sub(r"[^a-zA-Z0-9_-]", "_", channel)
 
     file_path = os.path.join(
         TEMP_DIR,
@@ -509,24 +491,11 @@ async def download_media(client, msg, channel):
     )
 
     try:
-
-        downloaded = await client.download_media(
-            msg,
-            file=file_path
-        )
-
-        if downloaded:
-            return str(downloaded)
-
-        return None
+        downloaded = await client.download_media(msg, file=file_path)
+        return str(downloaded) if downloaded else None
 
     except Exception as e:
-
-        log.error(
-            "Download failed: %s",
-            e
-        )
-
+        log.error("Download failed: %s", e)
         return None
 
 
@@ -535,25 +504,13 @@ async def download_media(client, msg, channel):
 # ==========================================
 
 async def send_text(client, text):
-
     for attempt in range(1, MAX_RETRIES + 1):
-
         try:
-
-            await client.send_message(
-                TARGET_CHANNEL,
-                text
-            )
-
+            await client.send_message(TARGET_CHANNEL, text)
             return True
 
         except Exception as e:
-
-            log.error(
-                "Text send attempt %s failed: %s",
-                attempt,
-                e
-            )
+            log.error("Text send attempt %s failed: %s", attempt, e)
 
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(attempt * 5)
@@ -566,7 +523,6 @@ async def send_text(client, text):
 # ==========================================
 
 async def send_media(client, file_path, caption, kind="MEDIA"):
-
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             await client.send_file(
@@ -580,87 +536,62 @@ async def send_media(client, file_path, caption, kind="MEDIA"):
             return True
 
         except Exception as e:
-            log.error(
-                "Media send attempt %s failed: %s",
-                attempt,
-                e
-            )
+            log.error("Media send attempt %s failed: %s", attempt, e)
 
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(attempt * 5)
 
     return False
 
+
 # ==========================================
 # PROCESS MESSAGE
 # ==========================================
 
-async def process_message(client, channel, msg):
+async def process_message(client, channel, msg, sent_hashes):
+    original_text = getattr(msg, "message", None) or ""
 
-    original_text = getattr(
-        msg,
-        "message",
-        None
-    ) or ""
+    # پیام بدون متن ممکن است رسانه داشته باشد؛ برای هش از متن خالی استفاده می‌شود.
+    news_hash = get_news_hash(original_text)
 
-    # مرحله اول: رد لینک‌های مخفی و مستقیم
+    # جلوگیری از ارسال متن یکسانی که از هر کانال مبدأ قبلاً ارسال شده است.
+    # برای پیام‌های کاملاً بدون متن، هش ساخته نمی‌شود تا رسانه‌های بی‌متن حذف نشوند.
+    if news_hash and news_hash in sent_hashes:
+        log.info(
+            "[DUPLICATE BLOCKED] %s | ID=%s",
+            channel,
+            msg.id
+        )
+        return True
 
     if has_linked_content(msg):
-
-        log.info(
-            "[LINK BLOCKED] %s | ID=%s",
-            channel,
-            msg.id
-        )
-
+        log.info("[LINK BLOCKED] %s | ID=%s", channel, msg.id)
         return True
-
-    # مرحله دوم: فیلتر خبر
 
     if not is_relevant(original_text):
-
-        log.info(
-            "[IRRELEVANT] %s | ID=%s",
-            channel,
-            msg.id
-        )
-
+        log.info("[IRRELEVANT] %s | ID=%s", channel, msg.id)
         return True
 
-    # مرحله سوم: پاکسازی آیدی‌ها و هشتگ‌ها
+    caption = process_text(original_text, channel)
 
-    caption = process_text(
-        original_text,
-        channel
-    )
-
-    # مرحله چهارم: ارسال رسانه
-
+    # ارسال رسانه
     if getattr(msg, "media", None):
-
-        file_path = await download_media(
-            client,
-            msg,
-            channel
-        )
+        file_path = await download_media(client, msg, channel)
 
         if not file_path:
-            log.error("[DOWNLOAD FAILED] ID=%s", msg.id)
+            log.error("[DOWNLOAD FAILED] %s | ID=%s", channel, msg.id)
             return False
 
         try:
-
             kind = get_media_kind(msg)
-
             success = await send_media(
-                    client,
-                    file_path,
-                    caption,
-                    kind=kind
+                client,
+                file_path,
+                caption,
+                kind=kind
             )
 
             if success:
-
                 log.info(
                     "[%s SENT] %s | ID=%s",
                     kind,
@@ -668,30 +599,28 @@ async def process_message(client, channel, msg):
                     msg.id
                 )
 
+                if news_hash:
+                    sent_hashes.add(news_hash)
+                    save_sent_hashes(sent_hashes)
+
             return success
 
         finally:
-
             try:
                 os.remove(file_path)
             except OSError:
                 pass
 
-    # مرحله پنجم: ارسال متن
-
+    # ارسال متن
     if caption:
-
-        success = await send_text(
-            client,
-            caption
-        )
+        success = await send_text(client, caption)
 
         if success:
-            log.info(
-                "[TEXT SENT] %s | ID=%s",
-                channel,
-                msg.id
-            )
+            log.info("[TEXT SENT] %s | ID=%s", channel, msg.id)
+
+            if news_hash:
+                sent_hashes.add(news_hash)
+                save_sent_hashes(sent_hashes)
 
         return success
 
@@ -702,15 +631,10 @@ async def process_message(client, channel, msg):
 # CHANNEL PROCESSING
 # ==========================================
 
-async def process_channel(client, channel, state):
-
+async def process_channel(client, channel, state, sent_hashes):
     last_id = int(state.get(channel, 0))
 
-    log.info(
-        "[CHANNEL] %s | LAST ID=%s",
-        channel,
-        last_id
-    )
+    log.info("[CHANNEL] %s | LAST ID=%s", channel, last_id)
 
     peer = await client.get_input_entity(channel)
 
@@ -732,44 +656,37 @@ async def process_channel(client, channel, state):
         if getattr(msg, "id", 0) > last_id
     ]
 
-    messages.sort(
-        key=lambda msg: msg.id
-    )
+    messages.sort(key=lambda msg: msg.id)
 
     for msg in messages:
-
         try:
-
             success = await process_message(
                 client,
                 channel,
-                msg
+                msg,
+                sent_hashes
             )
 
             if not success:
-
                 log.error(
                     "[FAILED - WILL RETRY] %s | ID=%s",
                     channel,
                     msg.id
                 )
-
                 break
 
+            # حتی پیام‌های نامرتبط یا تکراری هم از نظر شناسه پردازش‌شده‌اند.
             state[channel] = msg.id
-
             save_state(state)
 
             await asyncio.sleep(SEND_DELAY)
 
         except Exception:
-
             log.exception(
                 "[MESSAGE ERROR] %s | ID=%s",
                 channel,
                 msg.id
             )
-
             break
 
 
@@ -778,21 +695,19 @@ async def process_channel(client, channel, state):
 # ==========================================
 
 async def main():
-
     print("[START] Eitaa Bot")
 
     if not SESSION:
-
         raise RuntimeError(
             "EITAA_SESSION environment variable is missing"
         )
 
-    os.makedirs(
-        TEMP_DIR,
-        exist_ok=True
-    )
+    os.makedirs(TEMP_DIR, exist_ok=True)
 
     state = load_state()
+    sent_hashes = load_sent_hashes()
+
+    log.info("[DEDUP] Loaded %s saved hashes", len(sent_hashes))
 
     client = EitaaClient(
         StringSession(SESSION),
@@ -800,7 +715,6 @@ async def main():
     )
 
     try:
-
         print("[CONNECT] Connecting...")
 
         await client.connect()
@@ -808,41 +722,30 @@ async def main():
         print("[OK] Connected to Eitaa")
 
         for channel in SOURCE_CHANNELS:
-
             try:
-
                 await process_channel(
                     client,
                     channel,
-                    state
+                    state,
+                    sent_hashes
                 )
 
             except Exception:
-
-                log.exception(
-                    "[CHANNEL ERROR] %s",
-                    channel
-                )
+                log.exception("[CHANNEL ERROR] %s", channel)
 
             save_state(state)
 
         print("[DONE] All channels processed")
 
     finally:
-
         try:
-
             await asyncio.wait_for(
                 client.disconnect(),
                 timeout=10
             )
 
         except Exception as e:
-
-            log.error(
-                "Disconnect error: %s",
-                e
-            )
+            log.error("Disconnect error: %s", e)
 
         print("[DISCONNECT] Connection closed")
 
@@ -852,9 +755,7 @@ async def main():
 # ==========================================
 
 if __name__ == "__main__":
-
     try:
-
         asyncio.run(
             asyncio.wait_for(
                 main(),
@@ -863,14 +764,11 @@ if __name__ == "__main__":
         )
 
     except asyncio.TimeoutError:
-
         log.error("[TIMEOUT] Execution exceeded 10 minutes")
 
     except KeyboardInterrupt:
-
         log.warning("[STOPPED] Bot stopped manually")
 
     except Exception:
-
         log.exception("[FATAL] Bot execution failed")
         raise
