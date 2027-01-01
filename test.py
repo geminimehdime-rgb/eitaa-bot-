@@ -24,6 +24,14 @@ SOURCE_CHANNELS = [
     "@IRAN_DIDEHBAN",
     "@inter_pashmam",
     "@NewsRooz",
+    "@didebaanir",
+    
+    "@jaarchi",
+    "@enecastv",
+    "@foqeserri",
+    "@MEDIA_NEWS_OFFICIAL",
+    "@AkhbareFori",
+    "@rasadmilitary",
 ]
 
 TARGET_CHANNEL = "@iran_news_ET"
@@ -88,6 +96,12 @@ SHORT_CHANNELS = {
     "@Squad_iran": 2,
     "@irDefender": 2,
     "@NewsRooz": 2,
+    "@jaarchi": 2,
+    "@enecastv": 2,
+    "@foqeserri": 2,
+    "@MEDIA_NEWS_OFFICIAL": 2,
+    "@AkhbareFori": 1,
+    "@rasadmilitary": 2,
 }
 
 
