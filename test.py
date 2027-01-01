@@ -524,11 +524,19 @@ async def send_text(client, text):
 async def send_media(client, file_path, caption, kind="MEDIA"):
 
     for attempt in range(1, MAX_RETRIES + 1):
-
         try:
 
+            # فقط عکس به‌صورت تصویر ارسال شود، نه فایل
             if kind == "PHOTO":
+                await client.send_file(
+                    TARGET_CHANNEL,
+                    file_path,
+                    caption=caption or "",
+                    force_document=False
+                )
 
+            # ویدئو و GIF هم به‌صورت رسانه ارسال شوند
+            elif kind in ("VIDEO", "GIF"):
                 await client.send_file(
                     TARGET_CHANNEL,
                     file_path,
@@ -537,24 +545,14 @@ async def send_media(client, file_path, caption, kind="MEDIA"):
                 )
 
             else:
-
-                await client.send_file(
-                    TARGET_CHANNEL,
-                    file_path,
-                    caption=caption or "",
-                    force_document=False
-                )
+                log.info("[UNSUPPORTED MEDIA BLOCKED] %s", kind)
+                return True
 
             log.info("[MEDIA SENT] %s", kind)
             return True
 
         except Exception as e:
-
-            log.error(
-                "Media send attempt %s failed: %s",
-                attempt,
-                e
-            )
+            log.error("[MEDIA ERROR] %s", e)
 
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(attempt * 5)
@@ -567,6 +565,23 @@ async def send_media(client, file_path, caption, kind="MEDIA"):
 # ==========================================
 
 async def process_message(client, channel, msg, sent_hashes):
+
+    source_name = str(channel).strip().lower().lstrip("@")
+
+    # جلوگیری کامل از ارسال عکس‌های MEDIA NEWS
+    if source_name == "media_news_official":
+        if (
+            getattr(msg, "photo", None)
+            or (
+                getattr(msg, "file", None)
+                and str(getattr(msg.file, "mime_type", "")).startswith("image/")
+            )
+        ):
+            log.info(
+                "[MEDIA NEWS PHOTO BLOCKED] ID=%s",
+                msg.id
+            )
+            return True
     # عکس‌های کانال MEDIA_NEWS_OFFICIAL بازنشر نشوند؛ متن پیام همچنان بررسی می‌شود.
     source_name = str(channel).strip().lower().lstrip("@")
     if source_name == "media_news_official" and getattr(msg, "photo", None):
