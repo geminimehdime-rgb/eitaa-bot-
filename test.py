@@ -275,41 +275,31 @@ def is_relevant(text):
 # CLEAN TEXT
 # ==========================================
 
-def clean_text(text):
 
+SOURCE_FOOTER_PATTERN = re.compile(
+    r"اخبار\s*روز\s*ایران\s*🗓?\s*\|?",
+    re.IGNORECASE
+)
+
+def clean_text(text):
     if not text:
         return ""
 
-    lines = []
+    # حذف امضای کانال مبدأ
+    text = SOURCE_FOOTER_PATTERN.sub("", text)
 
-    for line in text.splitlines():
+    # حذف آیدی کانال‌های مبدأ
+    text = MENTION_PATTERN.sub("", text)
 
-        line = line.strip()
+    # حذف هشتگ‌های مبدأ
+    text = HASHTAG_PATTERN.sub("", text)
 
-        if not line:
-            continue
+    # مرتب‌سازی فاصله‌ها
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
 
-        # حذف آیدی‌های کانال مبدأ
-        line = MENTION_PATTERN.sub("", line)
+    return text.strip()
 
-        # حذف تمام هشتگ‌های مبدأ
-        line = HASHTAG_PATTERN.sub("", line)
-
-        # حذف فاصله‌های اضافی
-        line = re.sub(r"[ \t]+", " ", line)
-
-        line = line.strip()
-
-        if not line:
-            continue
-
-        # حذف خطوط بدون محتوای مفید
-        if re.fullmatch(r"[\W_]+", line):
-            continue
-
-        lines.append(line)
-
-    return "\n".join(lines).strip()
 
 
 # ==========================================
@@ -382,13 +372,6 @@ def summarize_text(text, max_sentences=2):
 # ==========================================
 
 def process_text(text, channel):
-
-    if not text:
-        return ""
-
-    # حذف لینک‌ها از متن
-    # پیام دارای لینک قبلاً در مرحله فیلتر رد شده است.
-
     body = clean_text(text)
 
     if not body:
@@ -399,13 +382,7 @@ def process_text(text, channel):
         SHORT_CHANNELS.get(channel, 2)
     )
 
-    body = body.strip()
-
-    if not body:
-        return ""
-
-    # تگ ثابت کانال خودمان
-    return f"{body}\n\n{TARGET_TAG}"
+    return f"{body.strip()}\n\n{TARGET_TAG}"
 
 
 # ==========================================
